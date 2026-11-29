@@ -1,4 +1,4 @@
-# HiRes Player — プロトタイプ仕様 (v0.7.4)
+# HiRes Player — プロトタイプ仕様 (v0.7.5)
 
 設計方針書「ANDROID AUDIO PLAYER ARCHITECTURE」に対する実装仕様。
 方針: **実装できるものは全部実装する。できないものは、できない理由と
@@ -61,6 +61,7 @@
 | USBビットパーフェクト | Android 14+ の公式ロスレスUSB経路 (AudioMixerAttributes)。ONで AudioTrack 固定+DSPバイパス+ソースレート+PCM16 直接経路、USB DAC (選択デバイス、無ければ最初のUSBシンク) へ BIT_PERFECT ミキサー属性を設定し、情報ページに適用/非対応を表示。端末HAL側の対応が必須 (Pixel 8以降等) で、非対応端末では通常経路に降格 |
 | USB排他出力 (UAC2ドライバー) | decent-player の MIT ドライバ (decent-usb-audio-driver) を同梱。usbdevfs アイソクロナス転送で AudioFlinger/AudioTrack/AAudio/カーネル snd-usb-audio を全てバイパスし、DAC へ直接 PCM を送る (リサンプリング・ミキサー・システム音量なし)。ドライバー選択で「USB排他」を選ぶと USB 許可を求め、曲ごとに DAC クロックをソースレートへ SET_CUR。失敗時は通常経路へ自動降格。クロスフェード併用時は2台目のエンジンがデバイスを掴めず通常経路になる。詳細は THIRD_PARTY_NOTICES.md |
 | USB排他 v0.7.1 安全化 | 実機初回 (Galaxy S25 + TTGKモジュール系ドングル VID 3302/PID 29E3) で大ノイズ。対策: ①alt は最高ビット深度でなく 16bit PCM 一致のものを選択 (DSD raw alt へ PCM を流す事故の防止) ②オープン前に USB ポートリセット (この系統は Linux カーネルに FORCE_IFACE_RESET+IFACE_DELAY の quirk 登録あり) ③SET_CUR 後に GET_CUR でレート読み戻し、不一致なら再生せず降格 ④失敗時は必ずデバイスを OS へ返却 ⑤情報ページに VID/PID 表示 |
+| USB排他 v0.7.5 | v0.7.4 実機: データは流れたがノイズ＋曲が進まない。原因はバス速度の単位違いと推定 — このドングルは USB フルスピード (1ms/フレーム) で、ドライバはハイ スピード前提 (125µs/マイクロフレーム) のパケットサイズで送っていたため DAC が 8:1 で飢餓。フィードバックのバイト数 (3=FS の Q10.14 / 4=HS の Q16.16) で判定して単位を切替え、UAC1 ではヒントでも FS に倒す。転送診断 (fullSpeed/fpmf/fbLen) を情報ページに表示 |
 | USB排他 v0.7.4 | v0.7.3 実機ログで確定した2件: ①ドライバのフォーマット解析がオフセット違いでビット深度を「2」と誤読し、ネイティブ変換が全データを無言で捨てて曲が一瞬で終わっていた → UAC1 形式記述子の正しいオフセット (subslot=[5], bits=[6]) に修正＋シンク側で 16/24/32 以外を16へ補正。②clockSource=-1・GET_CUR失敗からこのドングルは **UAC1** と判明 → レート設定をエンドポイント宛 SET_CUR (3バイト) に切替、GET_CUR 読み戻し検証も対応 |
 | USB排他 v0.7.3 | v0.7.2 診断で判明: v0.7.1 の USB ポートリセット後にデバイスが再列挙され、古い UsbDevice ハンドルでは再オープンできず失敗していた。リセットを撤去し、alt 選択とレート検証のみに絞る |
 | USB排他 v0.7.2 診断 | v0.7.1 実機では安全策が働き通常経路 (AudioTrack) へ降格したが理由が画面で分からなかったため、オープン試行のステップログ (許可/alt/SET_CUR/GET_CUR/CLOCK_VALID/失敗理由) を情報ページの出力デバイス欄に表示 |
