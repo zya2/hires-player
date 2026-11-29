@@ -1,4 +1,4 @@
-# HiRes Player — プロトタイプ仕様 (v0.7.1)
+# HiRes Player — プロトタイプ仕様 (v0.7.2)
 
 設計方針書「ANDROID AUDIO PLAYER ARCHITECTURE」に対する実装仕様。
 方針: **実装できるものは全部実装する。できないものは、できない理由と
@@ -61,6 +61,7 @@
 | USBビットパーフェクト | Android 14+ の公式ロスレスUSB経路 (AudioMixerAttributes)。ONで AudioTrack 固定+DSPバイパス+ソースレート+PCM16 直接経路、USB DAC (選択デバイス、無ければ最初のUSBシンク) へ BIT_PERFECT ミキサー属性を設定し、情報ページに適用/非対応を表示。端末HAL側の対応が必須 (Pixel 8以降等) で、非対応端末では通常経路に降格 |
 | USB排他出力 (UAC2ドライバー) | decent-player の MIT ドライバ (decent-usb-audio-driver) を同梱。usbdevfs アイソクロナス転送で AudioFlinger/AudioTrack/AAudio/カーネル snd-usb-audio を全てバイパスし、DAC へ直接 PCM を送る (リサンプリング・ミキサー・システム音量なし)。ドライバー選択で「USB排他」を選ぶと USB 許可を求め、曲ごとに DAC クロックをソースレートへ SET_CUR。失敗時は通常経路へ自動降格。クロスフェード併用時は2台目のエンジンがデバイスを掴めず通常経路になる。詳細は THIRD_PARTY_NOTICES.md |
 | USB排他 v0.7.1 安全化 | 実機初回 (Galaxy S25 + TTGKモジュール系ドングル VID 3302/PID 29E3) で大ノイズ。対策: ①alt は最高ビット深度でなく 16bit PCM 一致のものを選択 (DSD raw alt へ PCM を流す事故の防止) ②オープン前に USB ポートリセット (この系統は Linux カーネルに FORCE_IFACE_RESET+IFACE_DELAY の quirk 登録あり) ③SET_CUR 後に GET_CUR でレート読み戻し、不一致なら再生せず降格 ④失敗時は必ずデバイスを OS へ返却 ⑤情報ページに VID/PID 表示 |
+| USB排他 v0.7.2 診断 | v0.7.1 実機では安全策が働き通常経路 (AudioTrack) へ降格したが理由が画面で分からなかったため、オープン試行のステップログ (許可/alt/SET_CUR/GET_CUR/CLOCK_VALID/失敗理由) を情報ページの出力デバイス欄に表示 |
 | バイパス | バイパス＋レート一致時はデコードPCM16を無加工で送る直接経路 |
 | ライブラリ | MediaStore一覧 + SAFファイルピッカー |
 | 再生 | 再生/一時停止/停止/シーク、フォアグラウンドサービス + 通知 |
