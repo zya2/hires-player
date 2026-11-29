@@ -73,7 +73,7 @@ static void errorCallback(AAudioStream * /*stream*/, void *userData, aaudio_resu
     }
 }
 
-static AAudioStream *openStream(Engine *e, bool exclusive, aaudio_format_t format) {
+static AAudioStream *openStream(Engine *e, bool exclusive, aaudio_format_t format, int32_t framesPerCallback) {
     AAudioStreamBuilder *builder = nullptr;
     if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK) return nullptr;
     AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
@@ -86,6 +86,12 @@ static AAudioStream *openStream(Engine *e, bool exclusive, aaudio_format_t forma
     AAudioStreamBuilder_setSessionId(builder, AAUDIO_SESSION_ID_ALLOCATE);
     AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_MEDIA);
     AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_MUSIC);
+    if (framesPerCallback > 0) {
+        // MMAP exclusive paths often require the callback size to match
+        // the hardware burst; also keep the buffer capacity a multiple.
+        AAudioStreamBuilder_setFramesPerDataCallback(builder, framesPerCallback);
+        AAudioStreamBuilder_setBufferCapacityInFrames(builder, framesPerCallback * 4);
+    }
     AAudioStreamBuilder_setDataCallback(builder, dataCallback, e);
     AAudioStreamBuilder_setErrorCallback(builder, errorCallback, e);
     AAudioStream *stream = nullptr;
@@ -100,7 +106,7 @@ extern "C" {
 JNIEXPORT jlong JNICALL
 Java_com_zya2_hiresplayer_audio_NativeSink_nativeCreate(
         JNIEnv * /*env*/, jobject /*thiz*/, jint sampleRate, jint channels,
-        jboolean exclusive, jint capacityFrames, jboolean preferFloat) {
+        jboolean exclusive, jint capacityFrames, jboolean preferFloat, jint framesPerCallback) {
     auto *e = new Engine();
     e->sampleRate = sampleRate;
     e->channels = channels;
@@ -109,17 +115,23 @@ Java_com_zya2_hiresplayer_audio_NativeSink_nativeCreate(
         static_cast<size_t>(capacityFrames) * channels, sizeof(float)));
     if (e->ring == nullptr) { delete e; return 0; }
 
-    // Attempts: preferred sharing+format, then the other sharing mode,
-    // then the other format in both sharing modes.
+    // Attempts (sharing, format, framesPerCallback):
+    //  1. requested sharing + preferred format + burst-matched callback
+    //  2. requested sharing + preferred format, default callback
+    //  3. other sharing + preferred format + burst-matched callback
+    //  4. other sharing + preferred format
+    //  5/6. other format as a last resort
     const aaudio_format_t firstFmt = preferFloat == JNI_TRUE
         ? AAUDIO_FORMAT_PCM_FLOAT : AAUDIO_FORMAT_PCM_I16;
     const aaudio_format_t secondFmt = preferFloat == JNI_TRUE
         ? AAUDIO_FORMAT_PCM_I16 : AAUDIO_FORMAT_PCM_FLOAT;
     const bool wantExclusive = exclusive == JNI_TRUE;
-    const bool exOpts[4] = {wantExclusive, !wantExclusive, wantExclusive, !wantExclusive};
-    const aaudio_format_t fmOpts[4] = {firstFmt, firstFmt, secondFmt, secondFmt};
-    for (int i = 0; i < 4; i++) {
-        e->stream = openStream(e, exOpts[i], fmOpts[i]);
+    const bool exOpts[6] = {wantExclusive, wantExclusive, !wantExclusive, !wantExclusive, wantExclusive, !wantExclusive};
+    const aaudio_format_t fmOpts[6] = {firstFmt, firstFmt, firstFmt, firstFmt, secondFmt, secondFmt};
+    const int32_t fpcOpts[6] = {framesPerCallback, 0, framesPerCallback, 0, 0, 0};
+    for (int i = 0; i < 6; i++) {
+        if (i > 0 && fpcOpts[i] == fpcOpts[i - 1] && exOpts[i] == exOpts[i - 1] && fmOpts[i] == fmOpts[i - 1]) continue;
+        e->stream = openStream(e, exOpts[i], fmOpts[i], fpcOpts[i]);
         if (e->stream != nullptr) {
             e->format = fmOpts[i];
             break;
@@ -130,7 +142,8 @@ Java_com_zya2_hiresplayer_audio_NativeSink_nativeCreate(
         delete e;
         return 0;
     }
-    // A larger buffer smooths Kotlin-side jitter; 2 bursts minimum.
+    // A larger buffer smooths Kotlin-side jitter. Keep it a multiple of
+    // the burst so an MMAP path is not disturbed.
     int32_t burst = AAudioStream_getFramesPerBurst(e->stream);
     if (burst > 0) AAudioStream_setBufferSizeInFrames(e->stream, burst * 4);
     return reinterpret_cast<jlong>(e);
