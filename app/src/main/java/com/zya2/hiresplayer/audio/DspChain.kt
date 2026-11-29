@@ -25,6 +25,18 @@ class DspChain(sampleRate: Int) {
     var limiter: Boolean = true
     var preampDb: Double = 0.0
 
+    /** In-app volume 0..1 (DVC-style: applied in DSP, independent of the system volume). */
+    @Volatile var volumeGain: Double = 1.0
+
+    /** Copy all user settings (not filter state) from another chain. */
+    fun copySettingsFrom(o: DspChain) {
+        bypass = o.bypass; crossfeed = o.crossfeed; limiter = o.limiter
+        preampDb = o.preampDb; volumeGain = o.volumeGain
+        balancePercent = o.balancePercent
+        for (i in gainsDb.indices) setBandGain(i, o.getBandGain(i))
+        bassDb = o.bassDb; trebleDb = o.trebleDb
+    }
+
     /** -100 (full left) .. 0 (centre) .. +100 (full right), in percent. */
     var balancePercent: Int = 0
 
@@ -81,7 +93,7 @@ class DspChain(sampleRate: Int) {
     /** Process interleaved stereo float in place. [frames] frames in [buf]. */
     fun process(buf: FloatArray, frames: Int) {
         if (bypass) return
-        val pre = DspMath.dbToGain(preampDb)
+        val pre = DspMath.dbToGain(preampDb) * volumeGain
         val anyEq = anyEqActive()
         val anyTone = anyToneActive()
         // Balance: constant-power-ish taper (simple linear attenuation).

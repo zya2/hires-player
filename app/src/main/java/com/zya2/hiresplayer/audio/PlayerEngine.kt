@@ -14,6 +14,7 @@ interface PlayerListener {
     fun onEnded()
     fun onError(message: String)
     fun onChainInfo(chain: ChainInfo) { }
+    fun onAudioSession(sessionId: Int) { }
 }
 
 /** One node of the Poweramp-style audio chain display. */
@@ -68,7 +69,32 @@ class PlayerEngine(private val context: Context) {
     var resamplerCutoff: Double = 0.97
     /** Short fade in/out at track start/end, in ms (0 = off). */
     var fadeMs: Int = 0
+    /** When true, dsp.fadeGain is driven externally (crossfade overlap). */
+    @Volatile var manualFade: Boolean = false
+    /** Playback tempo, 1.0 = normal. */
+    @Volatile var playbackSpeed: Float = 1.0f
     var tapEnabled: Boolean = false
+
+    fun setSpeed(speed: Float) {
+        playbackSpeed = speed
+        try { sink?.setSpeed(speed) } catch (e: Exception) { }
+    }
+
+    fun audioSessionId(): Int = try { sink?.audioSessionId() ?: -1 } catch (e: Exception) { -1 }
+
+    /** Copy output + DSP settings from another engine (crossfade hand-over). */
+    fun adoptSettingsFrom(o: PlayerEngine) {
+        outputOption = o.outputOption
+        outputMode = o.outputMode
+        floatOutput = o.floatOutput
+        ditherEnabled = o.ditherEnabled
+        bufferMultiplier = o.bufferMultiplier
+        resamplerCutoff = o.resamplerCutoff
+        fadeMs = o.fadeMs
+        playbackSpeed = o.playbackSpeed
+        tapEnabled = false // only one engine may tap at a time
+        dsp.copySettingsFrom(o.dsp)
+    }
     var lastTapFile: File? = null
         private set
     private var tap: TapRecorder? = null
@@ -159,9 +185,11 @@ class PlayerEngine(private val context: Context) {
             )
             sink = s
             s.play()
+            s.setSpeed(playbackSpeed)
+            listener?.onAudioSession(s.audioSessionId())
 
             dsp.setSampleRate(outRate)
-            dsp.fadeGain = if (fadeMs > 0) 0.0 else 1.0
+            dsp.fadeGain = if (manualFade) dsp.fadeGain else if (fadeMs > 0) 0.0 else 1.0
             dsp.reset()
             val resampler = if (needResample) SincResampler(info.sampleRate, outRate, 2, cutoffPercent = resamplerCutoff) else null
 
@@ -237,7 +265,7 @@ class PlayerEngine(private val context: Context) {
                             outFrames = frames
                         }
                         if (outFrames > 0) {
-                            if (fadeMs > 0) {
+                            if (fadeMs > 0 && !manualFade) {
                                 val pos = positionMs
                                 val inGain = (pos.toDouble() / fadeMs).coerceIn(0.0, 1.0)
                                 val outGain = if (durationMs > 0)

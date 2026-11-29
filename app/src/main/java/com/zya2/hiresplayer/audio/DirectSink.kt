@@ -110,6 +110,19 @@ class DirectSink(
         }
     }
 
+    /** Audio session id (for the Visualizer), -1 when unavailable. */
+    fun audioSessionId(): Int = try { track?.audioSessionId ?: -1 } catch (e: Exception) { -1 }
+
+    /** Playback tempo via AudioTrack PlaybackParams (1.0 = normal). */
+    fun setSpeed(speed: Float) {
+        try {
+            val t = track ?: return
+            if (Build.VERSION.SDK_INT >= 23) {
+                t.playbackParams = android.media.PlaybackParams().setSpeed(speed.coerceIn(0.25f, 4.0f))
+            }
+        } catch (e: Exception) { }
+    }
+
     fun play() { track?.play() }
     fun pause() { try { track?.pause() } catch (e: Exception) { } }
     fun flush() { try { track?.flush() } catch (e: Exception) { } }
