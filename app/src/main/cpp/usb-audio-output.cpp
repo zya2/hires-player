@@ -118,7 +118,7 @@ static void freeRing(UsbAudioContext *ctx) {
 
 // ── USB helpers ─────────────────────────────────────────────────────
 
-static double readFeedback(int fd, int ep) {
+static double readFeedback(int fd, int ep, int *outLen) {
     uint8_t fb[4] = {};
     size_t sz = sizeof(struct usbdevfs_urb) + sizeof(struct usbdevfs_iso_packet_desc);
     auto *u = (struct usbdevfs_urb *)calloc(1, sz);
@@ -139,7 +139,14 @@ static double readFeedback(int fd, int ep) {
         free(u); return 0;
     }
     double r = 0;
-    if (u->iso_frame_desc[0].actual_length >= 4) {
+    int len = (int)u->iso_frame_desc[0].actual_length;
+    if (outLen) *outLen = len;
+    if (len == 3) {
+        // Full-speed UAC1 feedback: 3 bytes, Q10.14, frames per 1ms frame.
+        uint32_t raw = fb[0] | (fb[1]<<8) | (fb[2]<<16);
+        r = raw / 16384.0;
+    } else if (len >= 4) {
+        // High-speed feedback: 4 bytes, Q16.16, frames per microframe.
         uint32_t raw = fb[0] | (fb[1]<<8) | (fb[2]<<16) | (fb[3]<<24);
         r = raw / 65536.0;
     }
@@ -199,19 +206,32 @@ static void handleFeedbackCompletion(UsbAudioContext *ctx) {
     ctx->feedbackInFlight = false;
     g_feedbackCount++;
 
-    if (ctx->feedbackUrb->iso_frame_desc[0].actual_length >= 4) {
+    int fbLen = (int)ctx->feedbackUrb->iso_frame_desc[0].actual_length;
+    if (fbLen >= 3) {
         uint8_t *fb = ctx->feedbackBuffer;
-        uint32_t raw = fb[0] | (fb[1] << 8) | (fb[2] << 16) | (fb[3] << 24);
-        double newFpmf = raw / 65536.0;
+        double newFpmf;
+        double nominal;
+        double hzScale;
+        if (fbLen == 3) {
+            // Full-speed UAC1: Q10.14 frames per 1ms frame.
+            uint32_t raw = fb[0] | (fb[1] << 8) | (fb[2] << 16);
+            newFpmf = raw / 16384.0;
+            nominal = ctx->sampleRate / 1000.0;
+            hzScale = 1000.0;
+        } else {
+            uint32_t raw = fb[0] | (fb[1] << 8) | (fb[2] << 16) | (fb[3] << 24);
+            newFpmf = raw / 65536.0;
+            nominal = ctx->sampleRate / 8000.0;
+            hzScale = 8000.0;
+        }
 
         // Sanity check: feedback should be within ±1% of nominal
-        double nominal = ctx->sampleRate / 8000.0;
         if (newFpmf > nominal * 0.99 && newFpmf < nominal * 1.01) {
             ctx->calibratedFpmf = newFpmf;
             // Log only every 10000th feedback — logging in the audio path is expensive
             if (g_feedbackCount % 10000 == 0) {
                 LOGI("Feedback #%lld: fpmf=%.4f (%.1f Hz)",
-                     (long long)g_feedbackCount, newFpmf, newFpmf * 8000.0);
+                     (long long)g_feedbackCount, newFpmf, newFpmf * hzScale);
             }
         }
     }
@@ -482,24 +502,41 @@ Java_com_decent_usbaudio_UsbAudioStream_nativeUsbAudioStart(
 
     // Initial calibration from the DAC's async feedback endpoint.
     // Pipeline is empty here, so REAPURBNDELAY can only return the feedback URB.
+    // The feedback payload length reveals the bus speed: 3 bytes is the
+    // full-speed UAC1 format (Q10.14 frames per 1ms frame), 4 bytes is the
+    // high-speed format (Q16.16 frames per 125us microframe). Using the
+    // microframe unit on a full-speed device starves the DAC 8:1, which
+    // sounds like harsh noise and makes writes block ~8x too long.
     double nominalFpmf = ctx->sampleRate / 8000.0;
     ctx->calibratedFpmf = nominalFpmf;
+    ctx->fullSpeed = false;
+    ctx->feedbackLength = 0;
 
     if (ctx->endpointFeedback > 0) {
-        double fb = readFeedback(ctx->fd, ctx->endpointFeedback);
+        int fbLen = 0;
+        double fb = readFeedback(ctx->fd, ctx->endpointFeedback, &fbLen);
+        ctx->feedbackLength = fbLen;
         if (fb > 0) {
             ctx->calibratedFpmf = fb;
-            LOGI("Start: initial feedback=%.4f fpmf (%.1f Hz), nominal=%.4f (%.1f Hz)",
-                 fb, fb * 8000.0, nominalFpmf, nominalFpmf * 8000.0);
+            if (fbLen == 3) ctx->fullSpeed = true;
+            double scale = ctx->fullSpeed ? 1000.0 : 8000.0;
+            LOGI("Start: initial feedback=%.4f fpmf (%.1f Hz), fbLen=%d, fullSpeed=%d",
+                 fb, fb * scale, fbLen, ctx->fullSpeed ? 1 : 0);
         } else {
             LOGW("Start: feedback not responding, using nominal %.4f fpmf", nominalFpmf);
         }
 
         // Start continuous feedback: submit a feedback URB that will be
         // automatically recycled in the reap loop during streaming.
-        // The host controller schedules the feedback endpoint once per
-        // microframe (~1 ms effective interval).
         submitFeedbackUrb(ctx);
+    }
+
+    if (!ctx->fullSpeed && ctx->feedbackLength != 3 && ctx->fullSpeedHint) {
+        // Known UAC1 device whose feedback did not answer: UAC1 dongles
+        // run at full speed, so packets carry one 1ms frame each.
+        ctx->fullSpeed = true;
+        ctx->calibratedFpmf = ctx->sampleRate / 1000.0;
+        LOGI("Start: full-speed hint applied, fpmf=%.4f per 1ms", ctx->calibratedFpmf);
     }
 
     LOGI("Start: rate=%d ch=%d bits=%d ring=%d slots×%dpkt fpmf=%.4f feedback=%s",
@@ -564,6 +601,27 @@ Java_com_decent_usbaudio_UsbAudioStream_nativeUsbAudioWrite(
              (long long)ctx->framesWritten, (double)ctx->framesWritten/ctx->sampleRate,
              ctx->urbsInFlight, ctx->calibratedFpmf, ctx->calibratedFpmf * 8000.0);
     }
+}
+
+JNIEXPORT void JNICALL
+Java_com_decent_usbaudio_UsbAudioStream_nativeSetFullSpeedHint(
+        JNIEnv *, jobject, jlong h, jboolean hint) {
+    auto *ctx = reinterpret_cast<UsbAudioContext *>(h);
+    if (!ctx) return;
+    ctx->fullSpeedHint = hint == JNI_TRUE;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_decent_usbaudio_UsbAudioStream_nativeGetDiag(JNIEnv *env, jobject, jlong h) {
+    auto *ctx = reinterpret_cast<UsbAudioContext *>(h);
+    if (!ctx) return env->NewStringUTF("");
+    char buf[192];
+    snprintf(buf, sizeof(buf),
+             "fullSpeed=%d fpmf=%.3f fbLen=%d maxPkt=%d epFb=0x%x running=%d inflight=%d",
+             ctx->fullSpeed ? 1 : 0, ctx->calibratedFpmf, ctx->feedbackLength,
+             ctx->maxPacketSize, ctx->endpointFeedback,
+             ctx->running.load() ? 1 : 0, ctx->urbsInFlight);
+    return env->NewStringUTF(buf);
 }
 
 JNIEXPORT void JNICALL
