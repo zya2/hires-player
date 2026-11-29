@@ -11,8 +11,8 @@ android {
         applicationId = "com.zya2.hiresplayer"
         minSdk = 29
         targetSdk = 34
-        versionCode = 9
-        versionName = "0.7.2"
+        versionCode = 10
+        versionName = "0.7.3"
         ndk {
             // Galaxy S25 and virtually all modern devices are arm64.
             abiFilters += listOf("arm64-v8a")
