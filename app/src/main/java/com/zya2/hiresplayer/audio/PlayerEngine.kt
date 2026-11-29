@@ -204,14 +204,24 @@ class PlayerEngine(private val context: Context) {
             if (forcedRateHz > 0) outRate = forcedRateHz
             else if (forcedRateHz == -1) outRate = info.sampleRate // Follow Track
             if (bitPerfect) outRate = info.sampleRate
-            // USB exclusive always runs at the source rate (DAC clock follows).
-            if (outputDriver == OutputDriver.USB_EXCLUSIVE) outRate = info.sampleRate
+            // USB exclusive normally runs at the source rate (DAC clock
+            // follows), but some dongles are fixed-rate (e.g. 48000 Hz
+            // only): negotiate first and resample in-app when the DAC
+            // refuses the source rate.
+            if (outputDriver == OutputDriver.USB_EXCLUSIVE) {
+                val devRate = UsbExclusiveSink.probeRate(context, info.sampleRate)
+                outRate = if (devRate > 0) devRate else info.sampleRate
+            }
             var device = option?.let { DeviceHelper.findDevice(context, it.id) }
             if (bitPerfect && device == null) {
                 device = DeviceHelper.findUsbDevice(context)
             }
             val needResample = outRate != info.sampleRate
-            val bypassDirect = (dsp.bypass || bitPerfect) && !needResample
+            // Never bypass the DSP chain into the USB sink: the exclusive
+            // path has no system volume, so a raw PCM16 bypass would play
+            // at full scale regardless of the in-app volume.
+            val bypassDirect = (dsp.bypass || bitPerfect) && !needResample &&
+                outputDriver != OutputDriver.USB_EXCLUSIVE
 
             // Driver selection: the native AAudio sink is used when the
             // driver setting allows it AND no explicit device was picked
@@ -281,6 +291,7 @@ class PlayerEngine(private val context: Context) {
             listener?.onChainInfo(buildChain(info, outRate, needResample, bypassDirect, s))
 
             var decodedFrames = 0L
+            var diagEmitted = false
 
             dec.decodeLoop(
                 shouldContinue = {
@@ -295,6 +306,12 @@ class PlayerEngine(private val context: Context) {
                     if (frames <= 0) return@decodeLoop
                     decodedFrames += frames
                     positionMs = startMs + decodedFrames * 1000 / info.sampleRate
+                    if (!diagEmitted && usbSink != null &&
+                        decodedFrames > info.sampleRate * 3L) {
+                        diagEmitted = true
+                        usbSink.refreshDiag()
+                        listener?.onChainInfo(buildChain(info, outRate, needResample, bypassDirect, s))
+                    }
 
                     // Convert to interleaved stereo float.
                     val floats = FloatArray(frames * 2)
