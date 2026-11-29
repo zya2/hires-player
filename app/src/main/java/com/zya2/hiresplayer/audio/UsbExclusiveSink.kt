@@ -65,10 +65,19 @@ class UsbExclusiveSink(
                 ?: throw IllegalStateException("USBデバイスを開けませんでした")
 
             // Alt setting matched to 16-bit PCM (never the DSD/highest alt).
-            val (alt, bits) = manager.findAltSettingForBitDepth(16)
+            val (alt, parsedBits) = manager.findAltSettingForBitDepth(16)
+            // Never hand the native layer a bit depth it cannot convert:
+            // its switch silently drops every buffer for unknown depths,
+            // which made playback race through tracks with no sound.
+            var bits = parsedBits
+            if (bits != 16 && bits != 24 && bits != 32) {
+                log.append("ビット深度パース値 ${parsedBits} は不正なため16に補正\n")
+                bits = 16
+            }
             bitDepth = bits
             deviceName = info.deviceName
-            log.append("alt=${alt} (${bits}bit, DAC最良=${info.bestAltSetting}/${info.bestBitDepth}bit), clockSource=0x${info.clockSourceId.toString(16)}\n")
+            val uac1 = info.clockSourceId == -1
+            log.append("alt=${alt} (${bits}bit, DAC最良=${info.bestAltSetting}/${info.bestBitDepth}bit), clockSource=0x${info.clockSourceId.toString(16)}${if (uac1) ", UAC1推定" else ""}\n")
 
             var s = newStream(info, bits)
             if (!s.isReady) {
@@ -91,16 +100,26 @@ class UsbExclusiveSink(
                 }
                 manager.setAltSetting(0)
             }
-            val setRateOk = manager.setSampleRate(sampleRate)
+            // UAC1 devices (no clock-source entity) take the rate on the
+            // endpoint; UAC2 devices take it on the clock entity.
+            val setRateOk: Boolean
+            val actualRate: Int
+            if (uac1) {
+                setRateOk = manager.setSampleRateUac1(sampleRate, info.endpointOutAddress)
+                actualRate = manager.readSampleRateUac1(info.endpointOutAddress)
+                log.append("UAC1 endpoint SET_CUR ${sampleRate}Hz: ${if (setRateOk) "成功" else "失敗"}, GET_CUR: ${actualRate}Hz\n")
+            } else {
+                setRateOk = manager.setSampleRate(sampleRate)
+                actualRate = manager.readSampleRate()
+                log.append("SET_CUR ${sampleRate}Hz: ${if (setRateOk) "成功" else "失敗"}, GET_CUR: ${actualRate}Hz\n")
+            }
             // Verify the DAC actually accepted the rate; playing into a
             // mismatched clock is noise, so abort to the fallback instead.
-            val actualRate = manager.readSampleRate()
-            log.append("SET_CUR ${sampleRate}Hz: ${if (setRateOk) "成功" else "失敗"}, GET_CUR: ${actualRate}Hz\n")
             if (actualRate > 0 && actualRate != sampleRate) {
                 s.release()
                 throw IllegalStateException("サンプレート不一致 (要求 $sampleRate / 実際 $actualRate)")
             }
-            val clockValid = manager.readClockValid()
+            val clockValid = if (uac1) false else manager.readClockValid()
             manager.setAltSetting(0)
             val altOk = manager.setAltSetting(alt)
             log.append("CLOCK_VALID: $clockValid, setAlt($alt): $altOk\n")
