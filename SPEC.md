@@ -1,4 +1,4 @@
-# HiRes Player — プロトタイプ仕様 (v0.3.0)
+# HiRes Player — プロトタイプ仕様 (v0.4.0)
 
 設計方針書「ANDROID AUDIO PLAYER ARCHITECTURE」に対する実装仕様。
 方針: **実装できるものは全部実装する。できないものは、できない理由と
@@ -37,7 +37,8 @@
 | 領域 | 内容 |
 |---|---|
 | デコード | MediaExtractor + MediaCodec (FLAC/WAV/MP3/AAC/M4A/Ogg/Opus — 端末対応形式) |
-| 出力 | AudioTrack 直接出力。レート明示、float、LOW_LATENCY、優先デバイス指定 |
+| 出力 | 2ドライバー構成 (AudioSink抽象化)。①自作ネイティブAAudioエンジン (下記) ②AudioTrack 直接出力 (レート明示、float、LOW_LATENCY、優先デバイス指定)。ドライバー選択: 自動 (AAudio優先) / AAudio / AudioTrack。デバイスを明示選択した場合はルーティングのためAudioTrackを使う |
+| ネイティブ出力 | NDK/AAudio の C++ エンジンを自作 (app/src/main/cpp/native_sink.cpp、外部ライブラリなし)。LOW_LATENCY、EXCLUSIVE要求 (不可ならSHAREDへ自動降格)、Float要求 (不可ならPCM16)、セッションID割当、ロックフリーリングバッファ経由でKotlin側DSP出力を供給。実際の共有モード/フォーマット/実レート/xRun回数をチェーン表示に実測表示。AAudioに無いためテンポ変更はこのドライバーでは無効 |
 | 出力モード | ダイレクト (ソースレート) / アップサンプル (DAC最大レート＋sinc SRC) / 互換48k |
 | DSP | 10バンド グラフィックEQ (RBJ peaking, Q=1.50)、トーン (低音90Hz Q0.80 / 高音10kHz Q0.60 シェルフ)、バランス、プリアンプ、クロスフィード、ソフトリミッター、全バイパス |
 | フェード | 曲の開始/終了への短いフェード (なし / 250ms / 1秒)。曲同士のクロスフェードではない |
@@ -67,8 +68,9 @@
 | whisper.cpp オンデバイス | ネイティブlib + モデル (75MB〜) が未同梱。`Transcriber` インターフェースに差し込む設計済み |
 | Demucs音源分離 | 端末リアルタイムは非現実的。やるなら事前処理 or サーバー側 |
 | カスタムUSBドライバ | 上記方針により不採用。対応範囲が狭くなるため |
-| AAudio / OpenSL ES 出力 | ネイティブ (NDK) 実装が必要。UI上は「未対応」と明示し、偽らない |
-| USB排他 (Exclusive) 出力 | カスタムUSBドライバーが必要なため不採用 (上記) |
+| OpenSL ES 出力 | Androidで非推奨 (deprecated) の旧API。AAudioが上位互換のため実装しない |
+| USB排他 (Exclusive) 出力 | カスタムUSBドライバーが必要なため不採用 (上記)。AndroidのUSBホストはアプリからアイソクロナス転送を使えず、NDKでも解決しない |
+| Samsung UHQA等のメーカー専用ハイレゾ経路 | メーカー独自仕様で公開されていないため再現不可。当アプリのAAudio EXCLUSIVE + Floatが公開API/NDKで可能な等価クラス |
 | ギャップレス (完全シームレス) | クロスフェードなし設定時はデコーダ再オープン分の隙間が残る |
 | ReplayGain | 平台APIではRGタグを取得できない。FFmpeg/NDKコア導入時にメタデータ解析と併せて対応 |
 
