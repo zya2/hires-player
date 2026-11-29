@@ -4,7 +4,6 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import android.media.AudioMixerAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Build
@@ -36,6 +35,10 @@ class DirectSink(
     /** True when BIT_PERFECT mixer attributes were actually set on the track. */
     var bitPerfectApplied: Boolean = false
         private set
+    // Kept so release() can clear the preferred mixer attributes again.
+    private var bpManager: AudioManager? = null
+    private var bpDevice: AudioDeviceInfo? = null
+    private var bpAttrs: AudioAttributes? = null
     private var track: AudioTrack? = null
     override var actualFloatMode: Boolean = floatMode
         private set
@@ -97,33 +100,45 @@ class DirectSink(
         val bytesPerFrame = channels * if (useFloat) 4 else 2
         bufferFrameCount = if (bytesPerFrame > 0) bufSize / bytesPerFrame else 0
         return try {
-            val builder = AudioTrack.Builder()
-            if (bitPerfect && device != null && Build.VERSION.SDK_INT >= 34 && context != null) {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            var trackFormat = AudioFormat.Builder()
+                .setEncoding(encoding)
+                .setSampleRate(sampleRate)
+                .setChannelMask(channelMask)
+                .build()
+            // Android 14+ USB bit-perfect (official lossless USB path):
+            // pick the device-supported BIT_PERFECT mixer attributes whose
+            // format matches this track, register them as preferred for
+            // (attrs, device), and build the track with exactly that format.
+            if (bitPerfect && !useFloat && device != null &&
+                Build.VERSION.SDK_INT >= 34 && context != null
+            ) {
                 try {
                     val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                    val bp = am.getAudioMixerAttributes(device)
-                        ?.firstOrNull { it.mixerBehavior == AudioMixerAttributes.BIT_PERFECT }
+                    val bp = am.getSupportedMixerAttributes(device)?.firstOrNull {
+                        it != null && it.mixerBehavior == 1 && // 1 == BIT_PERFECT
+                            it.format != null &&
+                            it.format.encoding == AudioFormat.ENCODING_PCM_16BIT &&
+                            it.format.sampleRate == sampleRate &&
+                            it.format.channelMask == channelMask
+                    }
                     if (bp != null) {
-                        builder.setAudioMixerAttributes(bp)
+                        am.setPreferredMixerAttributes(attrs, device, bp)
+                        trackFormat = bp.format
+                        bpManager = am
+                        bpDevice = device
+                        bpAttrs = attrs
                         bitPerfectApplied = true
                     }
-                    builder.setPreferredDevice(device)
                 } catch (e: Exception) { }
             }
+            val builder = AudioTrack.Builder()
             builder
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(encoding)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(channelMask)
-                        .build()
-                )
+                .setAudioAttributes(attrs)
+                .setAudioFormat(trackFormat)
                 .setBufferSizeInBytes(bufSize)
                 .setTransferMode(AudioTrack.MODE_STREAM)
             if (Build.VERSION.SDK_INT >= 26) {
@@ -190,5 +205,15 @@ class DirectSink(
         try { track?.stop() } catch (e: Exception) { }
         try { track?.release() } catch (e: Exception) { }
         track = null
+        if (bitPerfectApplied) {
+            try {
+                val am = bpManager; val dev = bpDevice; val at = bpAttrs
+                if (am != null && dev != null && at != null) {
+                    am.clearPreferredMixerAttributes(at, dev)
+                }
+            } catch (e: Exception) { }
+            bitPerfectApplied = false
+            bpManager = null; bpDevice = null; bpAttrs = null
+        }
     }
 }
