@@ -271,6 +271,7 @@ static int submitRingUrb(UsbAudioContext *ctx, const int *pktSizes, int numPacke
     if (ret < 0) {
         LOGE("SUBMITURB FAILED slot=%d ep=0x%02x bytes=%d pkts=%d errno=%d (%s)",
              ctx->submitIdx, ctx->endpointOut, totalBytes, numPackets, errno, strerror(errno));
+        ctx->submitErrors++;
         return -1;
     }
 
@@ -310,6 +311,7 @@ static int reapOldestUrb(UsbAudioContext *ctx, int timeoutMs) {
             // Audio URB reaped successfully
             ctx->reapIdx = (ctx->reapIdx + 1) % USB_AUDIO_NUM_URBS;
             ctx->urbsInFlight--;
+            ctx->completedUrbs++;
             return 0;
         }
         if (ret < 0 && errno != EAGAIN) {
@@ -318,6 +320,7 @@ static int reapOldestUrb(UsbAudioContext *ctx, int timeoutMs) {
         }
         usleep(125);  // 125µs = 1 USB microframe
     }
+    ctx->reapTimeouts++;
     return -2;  // timeout
 }
 
@@ -615,12 +618,15 @@ JNIEXPORT jstring JNICALL
 Java_com_decent_usbaudio_UsbAudioStream_nativeGetDiag(JNIEnv *env, jobject, jlong h) {
     auto *ctx = reinterpret_cast<UsbAudioContext *>(h);
     if (!ctx) return env->NewStringUTF("");
-    char buf[192];
+    char buf[320];
     snprintf(buf, sizeof(buf),
-             "fullSpeed=%d fpmf=%.3f fbLen=%d maxPkt=%d epFb=0x%x running=%d inflight=%d",
+             "fullSpeed=%d fpmf=%.3f fbLen=%d maxPkt=%d epFb=0x%x running=%d inflight=%d "
+             "fw=%lld done=%lld serr=%lld rto=%lld",
              ctx->fullSpeed ? 1 : 0, ctx->calibratedFpmf, ctx->feedbackLength,
              ctx->maxPacketSize, ctx->endpointFeedback,
-             ctx->running.load() ? 1 : 0, ctx->urbsInFlight);
+             ctx->running.load() ? 1 : 0, ctx->urbsInFlight,
+             (long long)ctx->framesWritten, (long long)ctx->completedUrbs,
+             (long long)ctx->submitErrors, (long long)ctx->reapTimeouts);
     return env->NewStringUTF(buf);
 }
 
