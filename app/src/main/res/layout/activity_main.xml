@@ -1,239 +1,588 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="@color/bg">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="16dp">
+        android:padding="12dp">
 
-        <TextView
-            android:id="@+id/trackTitle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="ファイルを選んでください"
-            android:textSize="18sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/trackMeta"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="—"
-            android:textSize="12sp" />
-
-        <TextView
-            android:id="@+id/outputInfo"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="出力: —"
-            android:textSize="12sp" />
-
-        <SeekBar
-            android:id="@+id/seekBar"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:max="1000" />
-
-        <TextView
-            android:id="@+id/timeLabel"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="0:00 / 0:00"
-            android:textSize="12sp" />
-
+        <!-- ===== Player card ===== -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="horizontal">
+            android:background="@drawable/card_bg"
+            android:orientation="vertical"
+            android:padding="18dp">
 
-            <Button
-                android:id="@+id/btnPick"
-                android:layout_width="0dp"
+            <TextView
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="ファイルを開く" />
+                android:text="♪ HiRes Player"
+                android:textColor="@color/accent"
+                android:textSize="12sp"
+                android:textStyle="bold" />
 
-            <Button
-                android:id="@+id/btnPlayPause"
-                android:layout_width="0dp"
+            <TextView
+                android:id="@+id/trackTitle"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="再生" />
+                android:layout_marginTop="6dp"
+                android:text="ファイルを選んでください"
+                android:textColor="@color/textPrimary"
+                android:textSize="20sp"
+                android:textStyle="bold" />
 
-            <Button
-                android:id="@+id/btnStop"
-                android:layout_width="0dp"
+            <TextView
+                android:id="@+id/trackMeta"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="停止" />
+                android:layout_marginTop="4dp"
+                android:text="—"
+                android:textColor="@color/textSecondary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/outputInfo"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="出力: —"
+                android:textColor="@color/accentGreen"
+                android:textSize="12sp" />
+
+            <SeekBar
+                android:id="@+id/seekBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:max="1000"
+                android:progressTint="@color/accent"
+                android:thumbTint="@color/accent" />
+
+            <TextView
+                android:id="@+id/timeLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="0:00 / 0:00"
+                android:textColor="@color/textSecondary"
+                android:textSize="12sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnPick"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/btn_ghost_bg"
+                    android:text="ファイルを開く"
+                    android:textColor="@color/textPrimary" />
+
+                <Button
+                    android:id="@+id/btnPlayPause"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/btn_primary_bg"
+                    android:text="再生"
+                    android:textColor="#1A1208"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnStop"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="@drawable/btn_ghost_bg"
+                    android:text="停止"
+                    android:textColor="@color/textPrimary" />
+            </LinearLayout>
         </LinearLayout>
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="出力デバイス (DAC)"
-            android:textStyle="bold" />
-
-        <Spinner
-            android:id="@+id/spinnerDevice"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="出力モード"
-            android:textStyle="bold" />
-
-        <Spinner
-            android:id="@+id/spinnerMode"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content" />
-
-        <TextView
-            android:id="@+id/deviceInfo"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text=""
-            android:textSize="12sp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="DSP"
-            android:textStyle="bold" />
-
-        <Switch
-            android:id="@+id/switchBypass"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="DSPバイパス (ビットパーフェクト優先)" />
-
-        <Switch
-            android:id="@+id/switchCrossfeed"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="クロスフィード (イヤホン向け)" />
-
-        <Switch
-            android:id="@+id/switchLimiter"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="リミッター (クリップ防止)" />
-
-        <TextView
-            android:id="@+id/preampLabel"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text="プリアンプ: 0.0 dB"
-            android:textSize="12sp" />
-
-        <SeekBar
-            android:id="@+id/preampBar"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:max="240" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="10バンドEQ (dB)"
-            android:textSize="12sp" />
-
+        <!-- ===== Audio info chain card ===== -->
         <LinearLayout
-            android:id="@+id/eqContainer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical" />
+            android:layout_marginTop="12dp"
+            android:background="@drawable/card_bg"
+            android:orientation="vertical"
+            android:padding="18dp">
 
-        <Button
-            android:id="@+id/btnEqReset"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="EQリセット" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="オーディオ情報"
+                android:textColor="@color/textPrimary"
+                android:textSize="17sp"
+                android:textStyle="bold" />
 
-        <TextView
+            <TextView
+                android:id="@+id/libraryChainInfo"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="ライブラリ\n全楽曲 - —"
+                android:textColor="@color/textSecondary"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:id="@+id/chainContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:background="#26262D"
+                android:orientation="horizontal"
+                android:padding="14dp">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="忠実度"
+                        android:textColor="@color/textSecondary"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/fidelityValue"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="—"
+                        android:textColor="@color/textPrimary"
+                        android:textSize="34sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="DSP"
+                        android:textColor="@color/textSecondary"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/dspScoreValue"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="—"
+                        android:textColor="@color/textPrimary"
+                        android:textSize="34sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="忠実度/DSPは処理内容からの目安表示です"
+                android:textColor="@color/textSecondary"
+                android:textSize="10sp" />
+        </LinearLayout>
+
+        <!-- ===== Output / USB DAC card ===== -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="文字起こし"
-            android:textStyle="bold" />
+            android:layout_marginTop="12dp"
+            android:background="@drawable/card_bg"
+            android:orientation="vertical"
+            android:padding="18dp">
 
-        <Switch
-            android:id="@+id/switchTap"
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="USB DAC / 出力"
+                android:textColor="@color/textPrimary"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="出力ドライバー"
+                android:textColor="@color/textSecondary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="● AudioTrack (選択中 — 基本 Android 出力 / ハイレゾ直接出力)"
+                android:textColor="@color/textPrimary"
+                android:textSize="13sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="○ AAudio / OpenSL ES / USB排他 / Hi-Res専用ドライバー — ネイティブ(NDK)またはカスタムUSBドライバーが必要なため、このプロトタイプでは未対応です"
+                android:textColor="@color/textSecondary"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/driverStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="ステータス: 非アクティブ\nサンプリング周波数: -\nサンプルフォーマット: -\nサンプルレート/フォーマットは再生状態の時のみ検出されます"
+                android:textColor="@color/textSecondary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="出力デバイス: "
+                android:textColor="@color/textSecondary"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spinnerDevice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <TextView
+                android:id="@+id/deviceInfo"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text=""
+                android:textColor="@color/textSecondary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="出力モード"
+                android:textColor="@color/textSecondary"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spinnerMode"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <Switch
+                android:id="@+id/switchFloat"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Float32 サンプルフォーマット (ハイレゾ形式・ディザ無効)"
+                android:textColor="@color/textPrimary"
+                android:textSize="13sp" />
+
+            <Switch
+                android:id="@+id/switchDither"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="TPDFディザ (PCM16出力時)"
+                android:textColor="@color/textPrimary"
+                android:textSize="13sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="バッファ (最小バッファの倍数)"
+                android:textColor="@color/textSecondary"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spinnerBuffer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="リサンプラー カットオフ周波数"
+                android:textColor="@color/textSecondary"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spinnerCutoff"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+        </LinearLayout>
+
+        <!-- ===== DSP card ===== -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="再生音を16kHzモノラルで分岐録音する" />
+            android:layout_marginTop="12dp"
+            android:background="@drawable/card_bg"
+            android:orientation="vertical"
+            android:padding="18dp">
 
-        <TextView
-            android:id="@+id/tapInfo"
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="DSP"
+                android:textColor="@color/textPrimary"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+
+            <Switch
+                android:id="@+id/switchBypass"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="DSPバイパス (ビットパーフェクト優先)"
+                android:textColor="@color/textPrimary" />
+
+            <Switch
+                android:id="@+id/switchCrossfeed"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="クロスフィード (イヤホン向け)"
+                android:textColor="@color/textPrimary" />
+
+            <Switch
+                android:id="@+id/switchLimiter"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="リミッター (クリップ防止)"
+                android:textColor="@color/textPrimary" />
+
+            <TextView
+                android:id="@+id/preampLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="プリアンプ: 0.0 dB"
+                android:textColor="@color/textSecondary"
+                android:textSize="12sp" />
+
+            <SeekBar
+                android:id="@+id/preampBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="240"
+                android:progressTint="@color/accent"
+                android:thumbTint="@color/accent" />
+
+            <TextView
+                android:id="@+id/balanceLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="バランス: 0%"
+                android:textColor="@color/textSecondary"
+                android:textSize="12sp" />
+
+            <SeekBar
+                android:id="@+id/balanceBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="200"
+                android:progressTint="@color/accent"
+                android:thumbTint="@color/accent" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="トーン"
+                android:textColor="@color/textPrimary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/bassLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="低音 90Hz, Q: 0.80 — 0.0 dB"
+                android:textColor="@color/textSecondary"
+                android:textSize="12sp" />
+
+            <SeekBar
+                android:id="@+id/bassBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="240"
+                android:progressTint="@color/accent"
+                android:thumbTint="@color/accent" />
+
+            <TextView
+                android:id="@+id/trebleLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="高音 10.0K, Q: 0.60 — 0.0 dB"
+                android:textColor="@color/textSecondary"
+                android:textSize="12sp" />
+
+            <SeekBar
+                android:id="@+id/trebleBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="240"
+                android:progressTint="@color/accent"
+                android:thumbTint="@color/accent" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="フェード (曲の開始/終了)"
+                android:textColor="@color/textSecondary"
+                android:textSize="12sp" />
+
+            <Spinner
+                android:id="@+id/spinnerFade"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:text="イコライザー — グラフィック 10 (31 - 16K, Q: 1.50)"
+                android:textColor="@color/textPrimary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:id="@+id/eqContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <Button
+                android:id="@+id/btnEqReset"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/btn_ghost_bg"
+                android:text="EQリセット"
+                android:textColor="@color/textPrimary" />
+        </LinearLayout>
+
+        <!-- ===== Transcription card ===== -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text=""
-            android:textSize="12sp" />
+            android:layout_marginTop="12dp"
+            android:background="@drawable/card_bg"
+            android:orientation="vertical"
+            android:padding="18dp">
 
-        <EditText
-            android:id="@+id/editEndpoint"
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="文字起こし"
+                android:textColor="@color/textPrimary"
+                android:textSize="17sp"
+                android:textStyle="bold" />
+
+            <Switch
+                android:id="@+id/switchTap"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="再生音を16kHzモノラルで分岐録音する"
+                android:textColor="@color/textPrimary" />
+
+            <TextView
+                android:id="@+id/tapInfo"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text=""
+                android:textColor="@color/textSecondary"
+                android:textSize="12sp" />
+
+            <EditText
+                android:id="@+id/editEndpoint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="文字起こしAPIエンドポイント"
+                android:inputType="textUri"
+                android:textColor="@color/textPrimary"
+                android:textSize="12sp" />
+
+            <EditText
+                android:id="@+id/editModel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="モデル名 (例: whisper-1)"
+                android:inputType="text"
+                android:textColor="@color/textPrimary"
+                android:textSize="12sp" />
+
+            <EditText
+                android:id="@+id/editApiKey"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="APIキー (端末内にのみ保存)"
+                android:inputType="textPassword"
+                android:textColor="@color/textPrimary"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnTranscribe"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/btn_ghost_bg"
+                android:text="分岐録音を文字起こし (外部API)"
+                android:textColor="@color/textPrimary" />
+
+            <TextView
+                android:id="@+id/transcriptText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text=""
+                android:textColor="@color/textPrimary"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- ===== Library card ===== -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="文字起こしAPIエンドポイント"
-            android:inputType="textUri"
-            android:textSize="12sp" />
+            android:layout_marginTop="12dp"
+            android:background="@drawable/card_bg"
+            android:orientation="vertical"
+            android:padding="18dp">
 
-        <EditText
-            android:id="@+id/editModel"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="モデル名 (例: whisper-1)"
-            android:inputType="text"
-            android:textSize="12sp" />
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="ライブラリ"
+                android:textColor="@color/textPrimary"
+                android:textSize="17sp"
+                android:textStyle="bold" />
 
-        <EditText
-            android:id="@+id/editApiKey"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="APIキー (端末内にのみ保存)"
-            android:inputType="textPassword"
-            android:textSize="12sp" />
-
-        <Button
-            android:id="@+id/btnTranscribe"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="分岐録音を文字起こし (外部API)" />
-
-        <TextView
-            android:id="@+id/transcriptText"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:text=""
-            android:textSize="13sp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="ライブラリ"
-            android:textStyle="bold" />
-
-        <ListView
-            android:id="@+id/listTracks"
-            android:layout_width="match_parent"
-            android:layout_height="480dp" />
+            <ListView
+                android:id="@+id/listTracks"
+                android:layout_width="match_parent"
+                android:layout_height="480dp" />
+        </LinearLayout>
 
     </LinearLayout>
 </ScrollView>
