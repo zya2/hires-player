@@ -24,8 +24,9 @@ import com.decent.usbaudio.UsbAudioStream
  * - Pick the alt setting that matches 16-bit PCM instead of the DAC's
  *   highest bit depth: the "best" alt on such modules can be a DSD raw
  *   alt, and PCM sent into a DSD alt is pure noise.
- * - USB port reset before opening (the Linux kernel registers
- *   FORCE_IFACE_RESET + IFACE_DELAY quirks for this device family).
+ * (A USB port reset was tried in v0.7.1 and removed in v0.7.3: after a
+ * port reset the device re-enumerates, the stale UsbDevice handle can no
+ * longer be opened, and the reopen failed on the real device.)
  * - Read the sample rate back (GET_CUR) after SET_CUR and abort instead
  *   of playing when it does not match.
  *
@@ -62,15 +63,6 @@ class UsbExclusiveSink(
             check(perm) { "USB許可がありません" }
             info = manager.openDevice(device)
                 ?: throw IllegalStateException("USBデバイスを開けませんでした")
-
-            // Port reset clears stale clock/endpoint state left by the
-            // kernel driver (this device family needs it per kernel quirks),
-            // then reopen fresh on a new fd.
-            try { UsbAudioStream.nativeUsbReset(info.fd) } catch (e: Exception) { }
-            manager.closeDevice()
-            Thread.sleep(100)
-            info = manager.openDevice(device)
-                ?: throw IllegalStateException("リセット後にUSBデバイスを開けませんでした")
 
             // Alt setting matched to 16-bit PCM (never the DSD/highest alt).
             val (alt, bits) = manager.findAltSettingForBitDepth(16)
