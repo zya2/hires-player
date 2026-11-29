@@ -105,6 +105,16 @@ class UsbAudioStream(
         return nativeUsbAudioStart(nativeHandle)
     }
 
+    /** Local addition: tell the native layer this is a UAC1 (full-speed)
+     * device before start, used when its feedback endpoint stays silent. */
+    fun setFullSpeedHint(hint: Boolean) {
+        if (nativeHandle != 0L) nativeSetFullSpeedHint(nativeHandle, hint)
+    }
+
+    /** Local addition: one-line transfer diagnostics for the info page. */
+    fun diagInfo(): String =
+        if (nativeHandle != 0L) nativeGetDiag(nativeHandle) else ""
+
     /**
      * Write interleaved float32 PCM to the USB DAC.
      *
@@ -194,6 +204,8 @@ class UsbAudioStream(
     private external fun nativeUsbAudioSetAltSetting(handle: Long, altSetting: Int): Boolean
     private external fun nativeUsbAudioSetSampleRate(handle: Long, sampleRateHz: Int, clockSourceId: Int): Boolean
     private external fun nativeUsbAudioStart(handle: Long): Boolean
+    private external fun nativeSetFullSpeedHint(handle: Long, hint: Boolean)
+    private external fun nativeGetDiag(handle: Long): String
     private external fun nativeUsbAudioWrite(handle: Long, pcmBuffer: FloatArray)
     private external fun nativeUsbAudioWriteRaw(handle: Long, pcmBuffer: ByteArray, inputBitDepth: Int)
     private external fun nativeUsbAudioStop(handle: Long)
