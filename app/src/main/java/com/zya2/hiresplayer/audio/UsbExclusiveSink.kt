@@ -2,6 +2,7 @@ package com.zya2.hiresplayer.audio
 
 import android.content.Context
 import com.decent.usbaudio.UsbAudioDevice
+import com.decent.usbaudio.UsbAudioDeviceInfo
 import com.decent.usbaudio.UsbAudioStream
 
 /**
@@ -14,7 +15,19 @@ import com.decent.usbaudio.UsbAudioStream
  * The stream runs at the source sample rate (the DAC clock is set per
  * track via UAC2 SET_CUR), so the engine never resamples for this sink.
  * Construction throws on any failure (no device, no permission, open or
- * start failure) and the engine falls back to the AudioTrack sink.
+ * start failure, sample-rate readback mismatch) and the engine falls back
+ * to the AudioTrack sink. On failure the USB device is always handed back
+ * to the OS so the fallback route can use it.
+ *
+ * v0.7.1 safety fixes (a TTGK-module dongle, VID 0x3302, produced loud
+ * noise on v0.7.0):
+ * - Pick the alt setting that matches 16-bit PCM instead of the DAC's
+ *   highest bit depth: the "best" alt on such modules can be a DSD raw
+ *   alt, and PCM sent into a DSD alt is pure noise.
+ * - USB port reset before opening (the Linux kernel registers
+ *   FORCE_IFACE_RESET + IFACE_DELAY quirks for this device family).
+ * - Read the sample rate back (GET_CUR) after SET_CUR and abort instead
+ *   of playing when it does not match.
  *
  * USB permission must have been granted beforehand (MainActivity requests
  * it when the user picks this driver); opening here is synchronous.
@@ -29,54 +42,83 @@ class UsbExclusiveSink(
     private var stream: UsbAudioStream? = null
     private val deviceName: String
     private val bitDepth: Int
+    private val vidPid: String
 
     override val actualFloatMode: Boolean = false
     override val backendLabel: String = "USB排他 (UAC2ドライバー)"
     override val detailLabel: String
-        get() = "usbdevfs直接転送 / $deviceName / ${bitDepth}bit"
+        get() = "usbdevfs直接転送 / $deviceName / ${bitDepth}bit / $vidPid"
 
     init {
-        val device = manager.findUsbAudioDevice()
-            ?: throw IllegalStateException("USBオーディオデバイスが見つかりません")
-        check(manager.hasPermission(device)) { "USB許可がありません" }
-        var info = manager.openDevice(device)
-            ?: throw IllegalStateException("USBデバイスを開けませんでした")
-        bitDepth = info.bestBitDepth
-        deviceName = info.deviceName
-        var s = newStream(info)
-        if (!s.isReady) {
-            s.release()
-            throw IllegalStateException("USBストリームを作成できませんでした")
-        }
-        // xHCI-verified transition sequence (from the driver's own analysis):
-        // setAlt(0) frees old ISO rings -> SET_CUR rate -> setAlt(0) again ->
-        // setAlt(N) allocates new rings -> PLL lock wait -> start.
-        if (!manager.setAltSetting(0)) {
-            // Stale fd: reopen the device once and rebuild the stream.
-            s.release()
-            manager.closeDevice()
+        var info: UsbAudioDeviceInfo? = null
+        try {
+            val device = manager.findUsbAudioDevice()
+                ?: throw IllegalStateException("USBオーディオデバイスが見つかりません")
+            vidPid = "VID %04X / PID %04X".format(device.vendorId, device.productId)
+            check(manager.hasPermission(device)) { "USB許可がありません" }
             info = manager.openDevice(device)
-                ?: throw IllegalStateException("USBデバイスを再オープンできませんでした")
-            s = newStream(info)
+                ?: throw IllegalStateException("USBデバイスを開けませんでした")
+
+            // Port reset clears stale clock/endpoint state left by the
+            // kernel driver (this device family needs it per kernel quirks),
+            // then reopen fresh on a new fd.
+            try { UsbAudioStream.nativeUsbReset(info.fd) } catch (e: Exception) { }
+            manager.closeDevice()
+            Thread.sleep(100)
+            info = manager.openDevice(device)
+                ?: throw IllegalStateException("リセット後にUSBデバイスを開けませんでした")
+
+            // Alt setting matched to 16-bit PCM (never the DSD/highest alt).
+            val (alt, bits) = manager.findAltSettingForBitDepth(16)
+            bitDepth = bits
+            deviceName = info.deviceName
+
+            var s = newStream(info, bits)
             if (!s.isReady) {
                 s.release()
-                throw IllegalStateException("USBストリームを再作成できませんでした")
+                throw IllegalStateException("USBストリームを作成できませんでした")
             }
+            // xHCI-verified transition sequence (from the driver's own
+            // analysis): setAlt(0) frees old ISO rings -> SET_CUR rate ->
+            // verify -> setAlt(0) again -> setAlt(N) allocates new rings ->
+            // PLL lock wait -> start.
+            if (!manager.setAltSetting(0)) {
+                s.release()
+                manager.closeDevice()
+                info = manager.openDevice(device)
+                    ?: throw IllegalStateException("USBデバイスを再オープンできませんでした")
+                s = newStream(info, bits)
+                if (!s.isReady) {
+                    s.release()
+                    throw IllegalStateException("USBストリームを再作成できませんでした")
+                }
+                manager.setAltSetting(0)
+            }
+            manager.setSampleRate(sampleRate)
+            // Verify the DAC actually accepted the rate; playing into a
+            // mismatched clock is noise, so abort to the fallback instead.
+            val actualRate = manager.readSampleRate()
+            if (actualRate > 0 && actualRate != sampleRate) {
+                s.release()
+                throw IllegalStateException("サンプレート不一致 (要求 $sampleRate / 実際 $actualRate)")
+            }
+            manager.readClockValid()
             manager.setAltSetting(0)
+            manager.setAltSetting(alt)
+            Thread.sleep(100)
+            if (!s.start()) {
+                s.release()
+                throw IllegalStateException("USBストリームを開始できませんでした")
+            }
+            stream = s
+        } catch (e: Exception) {
+            // Always hand the device back to the OS on failure.
+            try { manager.closeDevice() } catch (ignored: Exception) { }
+            throw e
         }
-        manager.setSampleRate(sampleRate)
-        manager.readClockValid()
-        manager.setAltSetting(0)
-        manager.setAltSetting(info.bestAltSetting)
-        Thread.sleep(50)
-        if (!s.start()) {
-            s.release()
-            throw IllegalStateException("USBストリームを開始できませんでした")
-        }
-        stream = s
     }
 
-    private fun newStream(info: com.decent.usbaudio.UsbAudioDeviceInfo): UsbAudioStream =
+    private fun newStream(info: UsbAudioDeviceInfo, bits: Int): UsbAudioStream =
         UsbAudioStream(
             fd = info.fd,
             interfaceId = info.interfaceId,
@@ -84,7 +126,7 @@ class UsbExclusiveSink(
             endpointFeedback = info.endpointFeedbackAddress,
             sampleRate = sampleRate,
             channelCount = channels,
-            bitDepth = info.bestBitDepth,
+            bitDepth = bits,
             maxPacketSize = info.maxPacketSize
         )
 
