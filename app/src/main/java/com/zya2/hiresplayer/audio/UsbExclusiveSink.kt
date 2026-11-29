@@ -124,11 +124,13 @@ class UsbExclusiveSink(
             val altOk = manager.setAltSetting(alt)
             log.append("CLOCK_VALID: $clockValid, setAlt($alt): $altOk\n")
             Thread.sleep(100)
+            if (uac1) s.setFullSpeedHint(true)
             if (!s.start()) {
                 s.release()
                 throw IllegalStateException("USBストリームを開始できませんでした")
             }
             stream = s
+            try { log.append("転送診断: ${s.diagInfo()}\n") } catch (e: Exception) { }
             log.append("開始: 成功")
             lastAttemptLog = log.toString()
         } catch (e: Exception) {
