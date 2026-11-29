@@ -393,11 +393,15 @@ class UsbAudioDevice private constructor(private val context: Context) {
             }
 
             // CS_INTERFACE (0x24) in AudioStreaming — Format Type I (subtype 0x02)
-            if (inAudioStreaming && bDescriptorType == 0x24 && bLength >= 6) {
+            // UAC1 layout: [3]=bFormatType [4]=bNrChannels [5]=bSubslotSize
+            // [6]=bBitResolution. (Local fix: upstream read [4]/[5], which are
+            // the channel count and subslot size, yielding a bogus bit depth
+            // such as 2 on a plain 16-bit device.)
+            if (inAudioStreaming && bDescriptorType == 0x24 && bLength >= 7) {
                 val bDescriptorSubtype = raw[i + 2].toInt() and 0xFF
                 if (bDescriptorSubtype == 0x02) {
-                    val bSubslotSize = raw[i + 4].toInt() and 0xFF
-                    val bBitResolution = raw[i + 5].toInt() and 0xFF
+                    val bSubslotSize = raw[i + 5].toInt() and 0xFF
+                    val bBitResolution = raw[i + 6].toInt() and 0xFF
                     Log.i(TAG, "parseBestAltSetting: alt=$currentAlt subslotSize=$bSubslotSize bitResolution=$bBitResolution")
 
                     if (currentAlt > 0) {
@@ -451,6 +455,44 @@ class UsbAudioDevice private constructor(private val context: Context) {
         val best = parsedAltSettings.maxByOrNull { it.second } ?: Pair(1, 16)
         Log.i(TAG, "findAltSettingForBitDepth($targetBitDepth): fallback to best alt=${best.first} bits=${best.second}")
         return best
+    }
+
+    /**
+     * UAC1 sample-rate control (local addition — upstream only implements
+     * the UAC2 clock-entity path). UAC1 has no clock source entity; the
+     * sampling frequency is set on the streaming endpoint itself with
+     * SET_CUR / SAMPLING_FREQ_CONTROL and a 3-byte little-endian rate.
+     */
+    fun setSampleRateUac1(sampleRateHz: Int, endpointAddress: Int): Boolean {
+        val conn = connection ?: return false
+        val data = byteArrayOf(
+                (sampleRateHz and 0xFF).toByte(),
+                ((sampleRateHz shr 8) and 0xFF).toByte(),
+                ((sampleRateHz shr 16) and 0xFF).toByte())
+        val ret = conn.controlTransfer(
+                0x22,    // Host-to-Device, Class, Endpoint
+                0x01,    // SET_CUR
+                0x0100,  // SAMPLING_FREQ_CONTROL
+                endpointAddress,
+                data, data.size, 1000)
+        Log.i(TAG, "setSampleRateUac1($sampleRateHz @ep0x${endpointAddress.toString(16)}): ret=$ret")
+        return ret >= 0
+    }
+
+    /** UAC1 GET_CUR sampling frequency from the endpoint; -1 on failure. */
+    fun readSampleRateUac1(endpointAddress: Int): Int {
+        val conn = connection ?: return -1
+        val data = ByteArray(3)
+        val ret = conn.controlTransfer(
+                0xA2,    // Device-to-Host, Class, Endpoint
+                0x81,    // GET_CUR
+                0x0100,  // SAMPLING_FREQ_CONTROL
+                endpointAddress,
+                data, data.size, 1000)
+        if (ret < 3) return -1
+        return (data[0].toInt() and 0xFF) or
+                ((data[1].toInt() and 0xFF) shl 8) or
+                ((data[2].toInt() and 0xFF) shl 16)
     }
 
     /**
