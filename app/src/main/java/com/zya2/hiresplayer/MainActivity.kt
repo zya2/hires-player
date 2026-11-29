@@ -33,6 +33,7 @@ import android.widget.ImageView
 import android.view.Gravity
 import com.zya2.hiresplayer.audio.ChainInfo
 import com.zya2.hiresplayer.audio.OutputDriver
+import com.zya2.hiresplayer.audio.PeakScanner
 import com.zya2.hiresplayer.audio.DeviceHelper
 import com.zya2.hiresplayer.audio.DspChain
 import com.zya2.hiresplayer.audio.OutputMode
@@ -74,7 +75,18 @@ class MainActivity : Activity(), PlayerListener {
     private lateinit var libraryChainInfo: TextView
     private lateinit var driverStatus: TextView
     private lateinit var switchFloat: Switch
-    private lateinit var switchDither: Switch
+    private lateinit var spinnerDither: Spinner
+    private lateinit var spinnerRate: Spinner
+    private lateinit var waveformView: WaveformView
+    private lateinit var lyricsView: TextView
+    private lateinit var spinnerEqPreset: Spinner
+    private lateinit var expandBar: SeekBar
+    private lateinit var expandLabel: TextView
+    private lateinit var spinnerReverb: Spinner
+    private lateinit var switchRg: Switch
+    private val eqBars = ArrayList<SeekBar>()
+    private val eqValues = ArrayList<TextView>()
+    private var currentUri: Uri? = null
     private lateinit var spinnerBuffer: Spinner
     private lateinit var spinnerCutoff: Spinner
     private lateinit var spinnerFade: Spinner
@@ -122,6 +134,8 @@ class MainActivity : Activity(), PlayerListener {
     private var idxCrossfade = 0
     private var idxMode = 0
     private var idxDriver = 0
+    private var idxRate = 0
+    private var idxReverb = 0
 
     private var devices: List<OutputOption> = emptyList()
     private var libraryUris: List<Uri> = emptyList()
@@ -168,7 +182,15 @@ class MainActivity : Activity(), PlayerListener {
         libraryChainInfo = findViewById(R.id.libraryChainInfo)
         driverStatus = findViewById(R.id.driverStatus)
         switchFloat = findViewById(R.id.switchFloat)
-        switchDither = findViewById(R.id.switchDither)
+        spinnerDither = findViewById(R.id.spinnerDither)
+        spinnerRate = findViewById(R.id.spinnerRate)
+        waveformView = findViewById(R.id.waveformView)
+        lyricsView = findViewById(R.id.lyricsView)
+        spinnerEqPreset = findViewById(R.id.spinnerEqPreset)
+        expandBar = findViewById(R.id.expandBar)
+        expandLabel = findViewById(R.id.expandLabel)
+        spinnerReverb = findViewById(R.id.spinnerReverb)
+        switchRg = findViewById(R.id.switchRg)
         spinnerBuffer = findViewById(R.id.spinnerBuffer)
         spinnerCutoff = findViewById(R.id.spinnerCutoff)
         spinnerFade = findViewById(R.id.spinnerFade)
@@ -349,8 +371,23 @@ class MainActivity : Activity(), PlayerListener {
     private fun setupOutputControls() {
         switchFloat.isChecked = engine.floatOutput
         switchFloat.setOnCheckedChangeListener { _, checked -> engine.floatOutput = checked }
-        switchDither.isChecked = engine.ditherEnabled
-        switchDither.setOnCheckedChangeListener { _, checked -> engine.ditherEnabled = checked }
+        val ditherLabels = listOf("なし", "TPDF", "ノイズシェーピング")
+        spinnerDither.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, ditherLabels)
+        spinnerDither.setSelection(engine.ditherMode)
+        spinnerDither.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) { engine.ditherMode = pos }
+            override fun onNothingSelected(parent: AdapterView<*>?) { }
+        }
+        val rateLabels = listOf("自動", "トラックと同一 (Follow Track)", "48 kHz", "96 kHz", "192 kHz")
+        spinnerRate.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, rateLabels)
+        spinnerRate.setSelection(idxRate)
+        spinnerRate.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                idxRate = pos
+                engine.forcedRateHz = when (pos) { 1 -> -1; 2 -> 48000; 3 -> 96000; 4 -> 192000; else -> 0 }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) { }
+        }
 
         val bufferLabels = listOf("1x", "2x (標準)", "4x")
         spinnerBuffer.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, bufferLabels)
@@ -447,6 +484,8 @@ class MainActivity : Activity(), PlayerListener {
     }
 
     private fun buildEqUi() {
+        eqBars.clear()
+        eqValues.clear()
         eqContainer.removeAllViews()
         for (band in DspChain.BAND_FREQS.indices) {
             val row = LinearLayout(this)
@@ -466,6 +505,8 @@ class MainActivity : Activity(), PlayerListener {
             value.textSize = 11f
             value.setTextColor(Color.parseColor("#F2F2F5"))
             val b = band
+            eqBars.add(bar)
+            eqValues.add(value)
             bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                     val db = (progress - 120) / 10.0
@@ -479,8 +520,8 @@ class MainActivity : Activity(), PlayerListener {
             eqContainer.addView(row)
         }
         findViewById<Button>(R.id.btnEqReset).setOnClickListener {
-            buildEqUi()
             for (band in DspChain.BAND_FREQS.indices) engine.dsp.setBandGain(band, 0.0)
+            buildEqUi()
         }
     }
 
@@ -535,7 +576,13 @@ class MainActivity : Activity(), PlayerListener {
             engine.dsp.volumeGain = prefs.getFloat("volume", 1f).toDouble()
             engine.playbackSpeed = prefs.getFloat("speed", 1f)
             engine.floatOutput = prefs.getBoolean("floatOut", true)
-            engine.ditherEnabled = prefs.getBoolean("dither", true)
+            engine.ditherMode = prefs.getInt("ditherMode", if (prefs.getBoolean("dither", true)) 1 else 0)
+            engine.dsp.stereoExpand = prefs.getFloat("expand", 0f).toDouble()
+            engine.dsp.reverbPreset = prefs.getInt("reverb", 0)
+            idxReverb = engine.dsp.reverbPreset
+            engine.dsp.replayGainEnabled = prefs.getBoolean("rgEnabled", false)
+            idxRate = prefs.getInt("idxRate", 0)
+            engine.forcedRateHz = when (idxRate) { 1 -> -1; 2 -> 48000; 3 -> 96000; 4 -> 192000; else -> 0 }
             idxBuffer = prefs.getInt("idxBuffer", 1)
             idxCutoff = prefs.getInt("idxCutoff", 2)
             idxFade = prefs.getInt("idxFade", 0)
@@ -563,13 +610,40 @@ class MainActivity : Activity(), PlayerListener {
         ed.putFloat("volume", engine.dsp.volumeGain.toFloat())
         ed.putFloat("speed", engine.playbackSpeed)
         ed.putBoolean("floatOut", engine.floatOutput)
-        ed.putBoolean("dither", engine.ditherEnabled)
+        ed.putInt("ditherMode", engine.ditherMode)
+        ed.putFloat("expand", engine.dsp.stereoExpand.toFloat())
+        ed.putInt("reverb", engine.dsp.reverbPreset)
+        ed.putBoolean("rgEnabled", engine.dsp.replayGainEnabled)
+        ed.putInt("idxRate", idxRate)
         ed.putInt("idxBuffer", idxBuffer)
         ed.putInt("idxCutoff", idxCutoff)
         ed.putInt("idxFade", idxFade)
         ed.putInt("idxCrossfade", idxCrossfade)
         ed.putInt("idxMode", idxMode)
         ed.putInt("idxDriver", idxDriver)
+    }
+
+    private fun applyEqPreset(pos: Int) {
+        val presets = arrayOf(
+            doubleArrayOf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            doubleArrayOf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            doubleArrayOf(4.0, 3.0, 2.0, 0.0, -1.0, 0.0, 2.0, 3.0, 4.0, 4.0),
+            doubleArrayOf(3.0, 2.0, 1.0, 0.0, 1.0, 2.0, 2.0, 1.0, 0.0, 0.0),
+            doubleArrayOf(3.0, 2.0, 1.0, 1.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0),
+            doubleArrayOf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0),
+            doubleArrayOf(6.0, 5.0, 4.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            doubleArrayOf(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 4.0, 5.0, 6.0),
+            doubleArrayOf(-2.0, -1.0, 0.0, 2.0, 4.0, 4.0, 3.0, 2.0, 0.0, -1.0)
+        )
+        if (pos !in presets.indices) return
+        val gains = presets[pos]
+        for (i in gains.indices) {
+            engine.dsp.setBandGain(i, gains[i])
+            if (i < eqBars.size) {
+                eqBars[i].progress = (gains[i] * 10 + 120).toInt()
+                eqValues[i].text = gains[i].toString()
+            }
+        }
     }
 
     // ---------- Playback extras: volume / tempo / sleep / crossfade ----------
@@ -615,6 +689,40 @@ class MainActivity : Activity(), PlayerListener {
                 crossfadeMs = when (pos) { 1 -> 2000; 2 -> 5000; else -> 0 }
             }
             override fun onNothingSelected(parent: AdapterView<*>?) { }
+        }
+        val presetNames = listOf("カスタム", "フラット", "ロック", "ポップ", "ジャズ", "クラシック", "ベースブースト", "トレブルブースト", "ボーカル")
+        spinnerEqPreset.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, presetNames)
+        spinnerEqPreset.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (pos > 0) applyEqPreset(pos)
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) { }
+        }
+        expandBar.progress = (engine.dsp.stereoExpand * 100).toInt()
+        expandLabel.text = "ステレオ拡張 (Stereo eXpansion): ${(engine.dsp.stereoExpand * 100).toInt()}%"
+        expandBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                engine.dsp.stereoExpand = progress / 100.0
+                expandLabel.text = "ステレオ拡張 (Stereo eXpansion): $progress%"
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) { }
+            override fun onStopTrackingTouch(sb: SeekBar?) { }
+        })
+        val reverbLabels = listOf("なし", "ルーム", "ホール")
+        spinnerReverb.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, reverbLabels)
+        spinnerReverb.setSelection(idxReverb)
+        spinnerReverb.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                idxReverb = pos
+                engine.dsp.reverbPreset = pos
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) { }
+        }
+        switchRg.isChecked = engine.dsp.replayGainEnabled
+        switchRg.setOnCheckedChangeListener { _, checked -> engine.dsp.replayGainEnabled = checked }
+        waveformView.onSeek = { frac ->
+            val dur = engine.durationMs
+            if (dur > 0) engine.seekTo((frac * dur).toLong())
         }
         val sleepLabels = listOf("なし", "15分", "30分", "60分")
         spinnerSleep.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, sleepLabels)
@@ -683,6 +791,14 @@ class MainActivity : Activity(), PlayerListener {
         engine = neo
         fadingEngine = old
         queueIndex = nextIndex
+        currentUri = nextUri
+        lyricsView.text = ""
+        lyricsView.visibility = View.GONE
+        waveformView.peaks = PeakScanner.cached(nextUri) ?: FloatArray(0)
+        waveformView.progress = 0f
+        PeakScanner.scan(this, nextUri) { peaks ->
+            if (currentUri == nextUri) runOnUiThread { waveformView.peaks = peaks }
+        }
         setMetadata(nextUri, null)
         neo.play(nextUri)
         PlaybackService.start(this, currentTitle)
@@ -758,6 +874,18 @@ class MainActivity : Activity(), PlayerListener {
         val idx = allNames.indices.filter { allNames[it].contains(q, ignoreCase = true) }
         displayUris = idx.map { allUris[it] }
         listTracks.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, idx.map { allNames[it] })
+    }
+
+    override fun onTagInfo(replayGainDb: Double?, lyrics: String?) {
+        runOnUiThread {
+            if (!lyrics.isNullOrBlank()) {
+                lyricsView.text = "歌詞\n" + lyrics
+                lyricsView.visibility = View.VISIBLE
+            } else {
+                lyricsView.text = ""
+                lyricsView.visibility = View.GONE
+            }
+        }
     }
 
     // ---------- Visualizer ----------
@@ -869,6 +997,14 @@ class MainActivity : Activity(), PlayerListener {
             queueUris = listOf(uri)
             queueIndex = 0
         }
+        currentUri = uri
+        lyricsView.text = ""
+        lyricsView.visibility = View.GONE
+        waveformView.peaks = PeakScanner.cached(uri) ?: FloatArray(0)
+        waveformView.progress = 0f
+        PeakScanner.scan(this, uri) { peaks ->
+            if (currentUri == uri) runOnUiThread { waveformView.peaks = peaks }
+        }
         setMetadata(uri, title)
         engine.play(uri)
         PlaybackService.start(this, currentTitle)
@@ -967,6 +1103,7 @@ class MainActivity : Activity(), PlayerListener {
             }
         }
         runOnUiThread {
+            if (durationMs > 0) waveformView.progress = positionMs.toFloat() / durationMs
             if (!seeking && durationMs > 0) {
                 seekBar.progress = (positionMs * 1000 / durationMs).toInt().coerceIn(0, 1000)
             }
