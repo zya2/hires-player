@@ -27,7 +27,8 @@ Poweramp級の高音質再生と文字起こし分岐を統合する Android ア
 - **Poweramp級の追加分**: 波形シークバー、ReplayGain (自前タグ解析)、
   埋め込み歌詞表示、ステレオ拡張、リバーブ、EQプリセット、
   出力レート選択 (Follow Track/48k/96k/192k)、ディザ選択
-  (なし/TPDF/ノイズシェーピング)
+  (なし/TPDF/ノイズシェーピング)、USBビットパーフェクト
+  (Android 14+ AudioMixerAttributes、対応端末+USB DAC時)
 - **文字起こし分岐**: デコード直後の音を16kHzモノラルWAVに分岐録音し、
   OpenAI互換APIで文字起こし
 - 外部依存ライブラリなし (プラットフォームAPI + NDK/AAudio のみ)、Android 10+、arm64
