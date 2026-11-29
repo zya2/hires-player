@@ -32,6 +32,7 @@ import android.text.TextWatcher
 import android.widget.ImageView
 import android.view.Gravity
 import com.zya2.hiresplayer.audio.ChainInfo
+import com.zya2.hiresplayer.audio.OutputDriver
 import com.zya2.hiresplayer.audio.DeviceHelper
 import com.zya2.hiresplayer.audio.DspChain
 import com.zya2.hiresplayer.audio.OutputMode
@@ -91,6 +92,7 @@ class MainActivity : Activity(), PlayerListener {
     private lateinit var tempoBar: SeekBar
     private lateinit var tempoLabel: TextView
     private lateinit var spinnerCrossfade: Spinner
+    private lateinit var spinnerDriver: Spinner
     private lateinit var spinnerSleep: Spinner
     private lateinit var editSearch: EditText
     private lateinit var btnShuffle: Button
@@ -119,6 +121,7 @@ class MainActivity : Activity(), PlayerListener {
     private var idxFade = 0
     private var idxCrossfade = 0
     private var idxMode = 0
+    private var idxDriver = 0
 
     private var devices: List<OutputOption> = emptyList()
     private var libraryUris: List<Uri> = emptyList()
@@ -183,6 +186,7 @@ class MainActivity : Activity(), PlayerListener {
         tempoBar = findViewById(R.id.tempoBar)
         tempoLabel = findViewById(R.id.tempoLabel)
         spinnerCrossfade = findViewById(R.id.spinnerCrossfade)
+        spinnerDriver = findViewById(R.id.spinnerDriver)
         spinnerSleep = findViewById(R.id.spinnerSleep)
         editSearch = findViewById(R.id.editSearch)
         btnShuffle = findViewById(R.id.btnShuffle)
@@ -537,6 +541,8 @@ class MainActivity : Activity(), PlayerListener {
             idxFade = prefs.getInt("idxFade", 0)
             idxCrossfade = prefs.getInt("idxCrossfade", 0)
             idxMode = prefs.getInt("idxMode", 0)
+            idxDriver = prefs.getInt("idxDriver", 0)
+            engine.outputDriver = when (idxDriver) { 1 -> OutputDriver.AAUDIO; 2 -> OutputDriver.AUDIOTRACK; else -> OutputDriver.AUTO }
             engine.bufferMultiplier = when (idxBuffer) { 0 -> 1; 2 -> 4; else -> 2 }
             engine.resamplerCutoff = when (idxCutoff) { 0 -> 0.90; 1 -> 0.95; 3 -> 0.99; else -> 0.97 }
             engine.fadeMs = when (idxFade) { 1 -> 250; 2 -> 1000; else -> 0 }
@@ -563,6 +569,7 @@ class MainActivity : Activity(), PlayerListener {
         ed.putInt("idxFade", idxFade)
         ed.putInt("idxCrossfade", idxCrossfade)
         ed.putInt("idxMode", idxMode)
+        ed.putInt("idxDriver", idxDriver)
     }
 
     // ---------- Playback extras: volume / tempo / sleep / crossfade ----------
@@ -589,6 +596,16 @@ class MainActivity : Activity(), PlayerListener {
             override fun onStartTrackingTouch(sb: SeekBar?) { }
             override fun onStopTrackingTouch(sb: SeekBar?) { }
         })
+        val drvLabels = listOf("自動 (AAudio優先)", "AAudio (ネイティブ)", "AudioTrack")
+        spinnerDriver.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, drvLabels)
+        spinnerDriver.setSelection(idxDriver)
+        spinnerDriver.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                idxDriver = pos
+                engine.outputDriver = when (pos) { 1 -> OutputDriver.AAUDIO; 2 -> OutputDriver.AUDIOTRACK; else -> OutputDriver.AUTO }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) { }
+        }
         val xfLabels = listOf("なし", "2秒", "5秒")
         spinnerCrossfade.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, xfLabels)
         spinnerCrossfade.setSelection(idxCrossfade)
@@ -757,7 +774,7 @@ class MainActivity : Activity(), PlayerListener {
                 override fun onFftDataCapture(viz: Visualizer?, data: ByteArray?, rate: Int) {
                     if (data != null) spectrumView.setFft(data)
                 }
-            }, Visualizer.MAX_CAPTURE_RATE / 2, false, true)
+            }, Visualizer.getMaxCaptureRate() / 2, false, true)
             v.enabled = true
             visualizer = v
         } catch (e: Exception) {
