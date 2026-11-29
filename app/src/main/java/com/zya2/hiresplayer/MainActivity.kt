@@ -21,6 +21,9 @@ import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import android.graphics.Color
+import android.view.Gravity
+import com.zya2.hiresplayer.audio.ChainInfo
 import com.zya2.hiresplayer.audio.DeviceHelper
 import com.zya2.hiresplayer.audio.DspChain
 import com.zya2.hiresplayer.audio.OutputMode
@@ -56,6 +59,22 @@ class MainActivity : Activity(), PlayerListener {
     private lateinit var editApiKey: EditText
     private lateinit var transcriptText: TextView
     private lateinit var listTracks: ListView
+    private lateinit var chainContainer: LinearLayout
+    private lateinit var fidelityValue: TextView
+    private lateinit var dspScoreValue: TextView
+    private lateinit var libraryChainInfo: TextView
+    private lateinit var driverStatus: TextView
+    private lateinit var switchFloat: Switch
+    private lateinit var switchDither: Switch
+    private lateinit var spinnerBuffer: Spinner
+    private lateinit var spinnerCutoff: Spinner
+    private lateinit var spinnerFade: Spinner
+    private lateinit var balanceBar: SeekBar
+    private lateinit var balanceLabel: TextView
+    private lateinit var bassBar: SeekBar
+    private lateinit var bassLabel: TextView
+    private lateinit var trebleBar: SeekBar
+    private lateinit var trebleLabel: TextView
 
     private var devices: List<OutputOption> = emptyList()
     private var libraryUris: List<Uri> = emptyList()
@@ -96,6 +115,22 @@ class MainActivity : Activity(), PlayerListener {
         editApiKey = findViewById(R.id.editApiKey)
         transcriptText = findViewById(R.id.transcriptText)
         listTracks = findViewById(R.id.listTracks)
+        chainContainer = findViewById(R.id.chainContainer)
+        fidelityValue = findViewById(R.id.fidelityValue)
+        dspScoreValue = findViewById(R.id.dspScoreValue)
+        libraryChainInfo = findViewById(R.id.libraryChainInfo)
+        driverStatus = findViewById(R.id.driverStatus)
+        switchFloat = findViewById(R.id.switchFloat)
+        switchDither = findViewById(R.id.switchDither)
+        spinnerBuffer = findViewById(R.id.spinnerBuffer)
+        spinnerCutoff = findViewById(R.id.spinnerCutoff)
+        spinnerFade = findViewById(R.id.spinnerFade)
+        balanceBar = findViewById(R.id.balanceBar)
+        balanceLabel = findViewById(R.id.balanceLabel)
+        bassBar = findViewById(R.id.bassBar)
+        bassLabel = findViewById(R.id.bassLabel)
+        trebleBar = findViewById(R.id.trebleBar)
+        trebleLabel = findViewById(R.id.trebleLabel)
 
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         editEndpoint.setText(prefs.getString("endpoint", "https://api.openai.com/v1/audio/transcriptions"))
@@ -138,7 +173,9 @@ class MainActivity : Activity(), PlayerListener {
 
         setupDeviceSpinner()
         setupModeSpinner()
+        setupOutputControls()
         setupDspControls()
+        setupToneControls()
         buildEqUi()
 
         findViewById<Button>(R.id.btnTranscribe).setOnClickListener { runTranscription() }
@@ -210,6 +247,75 @@ class MainActivity : Activity(), PlayerListener {
         }
     }
 
+    private fun setupOutputControls() {
+        switchFloat.isChecked = true
+        switchFloat.setOnCheckedChangeListener { _, checked -> engine.floatOutput = checked }
+        switchDither.isChecked = true
+        switchDither.setOnCheckedChangeListener { _, checked -> engine.ditherEnabled = checked }
+
+        val bufferLabels = listOf("1x", "2x (標準)", "4x")
+        spinnerBuffer.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, bufferLabels)
+        spinnerBuffer.setSelection(1)
+        spinnerBuffer.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                engine.bufferMultiplier = when (pos) { 0 -> 1; 2 -> 4; else -> 2 }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) { }
+        }
+
+        val cutoffLabels = listOf("90%", "95%", "97% (標準)", "99%")
+        spinnerCutoff.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, cutoffLabels)
+        spinnerCutoff.setSelection(2)
+        spinnerCutoff.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                engine.resamplerCutoff = when (pos) { 0 -> 0.90; 1 -> 0.95; 3 -> 0.99; else -> 0.97 }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) { }
+        }
+
+        val fadeLabels = listOf("フェードしない", "短いフェード (250ms)", "フェード (1秒)")
+        spinnerFade.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, fadeLabels)
+        spinnerFade.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                engine.fadeMs = when (pos) { 1 -> 250; 2 -> 1000; else -> 0 }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) { }
+        }
+    }
+
+    private fun setupToneControls() {
+        balanceBar.progress = 100 // centre
+        balanceBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                val pct = progress - 100
+                engine.dsp.balancePercent = pct
+                balanceLabel.text = "バランス: $pct%"
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) { }
+            override fun onStopTrackingTouch(sb: SeekBar?) { }
+        })
+        bassBar.progress = 120
+        bassBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                val db = (progress - 120) / 10.0
+                engine.dsp.bassDb = db
+                bassLabel.text = "低音 90Hz, Q: 0.80 — $db dB"
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) { }
+            override fun onStopTrackingTouch(sb: SeekBar?) { }
+        })
+        trebleBar.progress = 120
+        trebleBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                val db = (progress - 120) / 10.0
+                engine.dsp.trebleDb = db
+                trebleLabel.text = "高音 10.0K, Q: 0.60 — $db dB"
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) { }
+            override fun onStopTrackingTouch(sb: SeekBar?) { }
+        })
+    }
+
     private fun setupDspControls() {
         switchBypass.setOnCheckedChangeListener { _, checked -> engine.dsp.bypass = checked }
         switchCrossfeed.setOnCheckedChangeListener { _, checked -> engine.dsp.crossfeed = checked }
@@ -240,6 +346,7 @@ class MainActivity : Activity(), PlayerListener {
             label.text = formatFreq(DspChain.BAND_FREQS[band])
             label.width = 140
             label.textSize = 11f
+            label.setTextColor(Color.parseColor("#A7A7B3"))
             val bar = SeekBar(this)
             bar.max = 240
             bar.progress = 120
@@ -248,6 +355,7 @@ class MainActivity : Activity(), PlayerListener {
             value.text = "0.0"
             value.width = 90
             value.textSize = 11f
+            value.setTextColor(Color.parseColor("#F2F2F5"))
             val b = band
             bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -318,6 +426,7 @@ class MainActivity : Activity(), PlayerListener {
         }
         libraryUris = uris
         listTracks.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, names)
+        libraryChainInfo.text = "ライブラリ\n全楽曲 - ${uris.size}"
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -387,6 +496,39 @@ class MainActivity : Activity(), PlayerListener {
         }
     }
 
+    override fun onChainInfo(chain: ChainInfo) {
+        runOnUiThread {
+            fidelityValue.text = chain.fidelityScore.toString()
+            dspScoreValue.text = chain.dspScore.toString()
+            driverStatus.text = "ステータス: アクティブ\n" +
+                "サンプリング周波数: ${chain.outputRate} Hz\n" +
+                "サンプルフォーマット: ${if (chain.outputFloat) "Float32" else "PCM16"}\n" +
+                "レイテンシ: ${if (chain.latencyMs >= 0) "${chain.latencyMs}ms" else "-"}"
+            chainContainer.removeAllViews()
+            for ((index, node) in chain.nodes.withIndex()) {
+                if (index > 0) {
+                    val arrow = TextView(this)
+                    arrow.text = "↓"
+                    arrow.gravity = Gravity.CENTER
+                    arrow.textSize = 14f
+                    arrow.setTextColor(Color.parseColor("#6E6E7A"))
+                    chainContainer.addView(arrow)
+                }
+                val title = TextView(this)
+                title.text = node.title
+                title.textSize = 15f
+                title.setTextColor(Color.parseColor("#F2F2F5"))
+                title.setTypeface(null, android.graphics.Typeface.BOLD)
+                chainContainer.addView(title)
+                val body = TextView(this)
+                body.text = node.body
+                body.textSize = 12.5f
+                body.setTextColor(Color.parseColor("#A7A7B3"))
+                chainContainer.addView(body)
+            }
+        }
+    }
+
     override fun onOutputInfo(text: String) {
         runOnUiThread {
             outputInfo.text = text
@@ -410,6 +552,7 @@ class MainActivity : Activity(), PlayerListener {
     override fun onEnded() {
         runOnUiThread {
             updatePlayButton()
+            driverStatus.text = "ステータス: 非アクティブ\nサンプリング周波数: -\nサンプルフォーマット: -\nサンプルレート/フォーマットは再生状態の時のみ検出されます"
             val tapFile = engine.lastTapFile
             if (tapFile != null && tapFile.exists()) {
                 tapInfo.text = "分岐録音: ${tapFile.name} (${tapFile.length() / 1024} KB) — 文字起こしできます"
