@@ -41,6 +41,7 @@ class UsbExclusiveSink(
 
     private val manager: UsbAudioDevice = UsbAudioDevice.getInstance(context)
     private var stream: UsbAudioStream? = null
+    private var baseLog: String = ""
     private val deviceName: String
     private val bitDepth: Int
     private val vidPid: String
@@ -132,7 +133,8 @@ class UsbExclusiveSink(
             stream = s
             try { log.append("転送診断: ${s.diagInfo()}\n") } catch (e: Exception) { }
             log.append("開始: 成功")
-            lastAttemptLog = log.toString()
+            baseLog = log.toString()
+            lastAttemptLog = baseLog
         } catch (e: Exception) {
             log.append("開始: 失敗 — ${e.message}")
             lastAttemptLog = log.toString()
@@ -186,7 +188,39 @@ class UsbExclusiveSink(
     override fun setSpeed(speed: Float) { /* not supported on this driver */ }
     override fun audioSessionId(): Int = -1
 
+    /** Refresh the shared log with live transfer counters (info page). */
+    fun refreshDiag() {
+        val st = stream ?: return
+        try {
+            lastAttemptLog = baseLog + "\n再生中: " + st.diagInfo()
+        } catch (e: Exception) { }
+    }
+
     companion object {
+        /**
+         * Ask the connected DAC which rate it actually runs at for a
+         * desired rate (some UAC1 dongles are fixed at 48000 Hz and
+         * silently keep that rate). Leaves the device open for the sink.
+         * Returns the device rate, or -1 when unknown.
+         */
+        fun probeRate(context: Context, desiredRate: Int): Int {
+            return try {
+                val m = UsbAudioDevice.getInstance(context)
+                val d = m.findUsbAudioDevice() ?: return -1
+                if (!m.hasPermission(d)) return -1
+                val info = m.openDevice(d) ?: return -1
+                if (info.clockSourceId == -1) {
+                    m.setSampleRateUac1(desiredRate, info.endpointOutAddress)
+                    m.readSampleRateUac1(info.endpointOutAddress)
+                } else {
+                    m.setSampleRate(desiredRate)
+                    m.readSampleRate()
+                }
+            } catch (e: Exception) {
+                -1
+            }
+        }
+
         /** Step-by-step log of the most recent open attempt, for the info page. */
         @Volatile
         var lastAttemptLog: String = ""
