@@ -112,6 +112,17 @@ struct UsbAudioContext {
      */
     double calibratedFpmf;
 
+    // ── Full-speed support (local addition for UAC1 dongles) ──
+    /** True when packets are scheduled per 1ms frame (USB full speed)
+     * instead of per 125us microframe: calibratedFpmf then counts frames
+     * per 1ms. Decided at start from the feedback payload length
+     * (3 bytes = FS Q10.14, 4 bytes = HS Q16.16) or the hint below. */
+    bool fullSpeed;
+    /** Set from Kotlin before start when the device is known to be UAC1. */
+    bool fullSpeedHint;
+    /** Feedback payload length observed at start (0 = none). */
+    int feedbackLength;
+
     /**
      * Residual buffer for bytes that didn't align to a complete frame
      * at the end of a write() call. Prepended to the next call's data
