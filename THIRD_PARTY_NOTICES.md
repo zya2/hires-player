@@ -14,3 +14,12 @@ Vendored files:
 
 Only the MIT-licensed library components are used. The AGPL-3.0 test
 harness (driver/Felicity) is NOT included.
+
+Local modifications to the vendored driver:
+- UsbAudioDevice.parseBestAltSetting: Format Type I descriptor offsets
+  corrected to the UAC1 layout (bSubslotSize at [5], bBitResolution at
+  [6]); upstream read [4]/[5] (channel count / subslot size), which
+  produced a bogus bit depth on 16-bit devices.
+- UsbAudioDevice: added setSampleRateUac1 / readSampleRateUac1
+  (endpoint-addressed SET_CUR/GET_CUR sampling-frequency control) for
+  UAC1 devices, which have no clock-source entity.
