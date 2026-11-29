@@ -21,7 +21,15 @@ import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.media.MediaMetadataRetriever
+import android.media.audiofx.Visualizer
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.TextWatcher
+import android.widget.ImageView
 import android.view.Gravity
 import com.zya2.hiresplayer.audio.ChainInfo
 import com.zya2.hiresplayer.audio.DeviceHelper
@@ -75,6 +83,42 @@ class MainActivity : Activity(), PlayerListener {
     private lateinit var bassLabel: TextView
     private lateinit var trebleBar: SeekBar
     private lateinit var trebleLabel: TextView
+    private lateinit var artView: ImageView
+    private lateinit var trackArtist: TextView
+    private lateinit var spectrumView: SpectrumView
+    private lateinit var volumeBar: SeekBar
+    private lateinit var volumeLabel: TextView
+    private lateinit var tempoBar: SeekBar
+    private lateinit var tempoLabel: TextView
+    private lateinit var spinnerCrossfade: Spinner
+    private lateinit var spinnerSleep: Spinner
+    private lateinit var editSearch: EditText
+    private lateinit var btnShuffle: Button
+    private lateinit var btnRepeat: Button
+    private var pages: List<View> = emptyList()
+    private var navButtons: List<Button> = emptyList()
+
+    // queue / playback state
+    private var allUris: List<Uri> = emptyList()
+    private var allNames: List<String> = emptyList()
+    private var displayUris: List<Uri> = emptyList()
+    private var queueUris: List<Uri> = emptyList()
+    private var queueIndex: Int = -1
+    private var shuffleOn: Boolean = false
+    private var repeatMode: Int = 0 // 0=off 1=all 2=one
+    private var crossfadeMs: Int = 0
+    private var crossfading: Boolean = false
+    private var fadingEngine: PlayerEngine? = null
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private var crossfadeRunnable: Runnable? = null
+    private var sleepRunnable: Runnable? = null
+    private var visualizer: Visualizer? = null
+    // spinner indices persisted across launches
+    private var idxBuffer = 1
+    private var idxCutoff = 2
+    private var idxFade = 0
+    private var idxCrossfade = 0
+    private var idxMode = 0
 
     private var devices: List<OutputOption> = emptyList()
     private var libraryUris: List<Uri> = emptyList()
@@ -131,6 +175,28 @@ class MainActivity : Activity(), PlayerListener {
         bassLabel = findViewById(R.id.bassLabel)
         trebleBar = findViewById(R.id.trebleBar)
         trebleLabel = findViewById(R.id.trebleLabel)
+        artView = findViewById(R.id.artView)
+        trackArtist = findViewById(R.id.trackArtist)
+        spectrumView = findViewById(R.id.spectrumView)
+        volumeBar = findViewById(R.id.volumeBar)
+        volumeLabel = findViewById(R.id.volumeLabel)
+        tempoBar = findViewById(R.id.tempoBar)
+        tempoLabel = findViewById(R.id.tempoLabel)
+        spinnerCrossfade = findViewById(R.id.spinnerCrossfade)
+        spinnerSleep = findViewById(R.id.spinnerSleep)
+        editSearch = findViewById(R.id.editSearch)
+        btnShuffle = findViewById(R.id.btnShuffle)
+        btnRepeat = findViewById(R.id.btnRepeat)
+        pages = listOf(
+            findViewById(R.id.pageMusic), findViewById(R.id.pageDsp),
+            findViewById(R.id.pageSettings), findViewById(R.id.pageInfo)
+        )
+        navButtons = listOf(
+            findViewById(R.id.navMusic), findViewById(R.id.navDsp),
+            findViewById(R.id.navSettings), findViewById(R.id.navInfo)
+        )
+        loadSettings()
+        setupNav()
 
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         editEndpoint.setText(prefs.getString("endpoint", "https://api.openai.com/v1/audio/transcriptions"))
@@ -156,9 +222,22 @@ class MainActivity : Activity(), PlayerListener {
         }
 
         findViewById<Button>(R.id.btnStop).setOnClickListener {
+            cancelCrossfade()
             engine.stop()
             PlaybackService.stop(this)
+            spectrumView.clearLevels()
             updatePlayButton()
+        }
+
+        findViewById<Button>(R.id.btnNext).setOnClickListener { playNext(manual = true) }
+        findViewById<Button>(R.id.btnPrev).setOnClickListener { playPrev() }
+        btnShuffle.setOnClickListener {
+            shuffleOn = !shuffleOn
+            btnShuffle.text = if (shuffleOn) "シャッフル: ON" else "シャッフル: OFF"
+        }
+        btnRepeat.setOnClickListener {
+            repeatMode = (repeatMode + 1) % 3
+            btnRepeat.text = when (repeatMode) { 1 -> "リピート: 全曲"; 2 -> "リピート: 1曲"; else -> "リピート: OFF" }
         }
 
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -176,13 +255,23 @@ class MainActivity : Activity(), PlayerListener {
         setupOutputControls()
         setupDspControls()
         setupToneControls()
+        setupPlaybackExtras()
         buildEqUi()
 
         findViewById<Button>(R.id.btnTranscribe).setOnClickListener { runTranscription() }
 
         listTracks.onItemClickListener = AdapterView.OnItemClickListener { _, _, pos, _ ->
-            if (pos in libraryUris.indices) playUri(libraryUris[pos], null)
+            if (pos in displayUris.indices) {
+                queueUris = displayUris
+                playUri(displayUris[pos], null)
+            }
         }
+
+        editSearch.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(e: Editable?) { applySearch(e?.toString() ?: "") }
+            override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) { }
+            override fun onTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) { }
+        })
 
         requestAudioPermission()
         loadLibrary()
@@ -196,14 +285,18 @@ class MainActivity : Activity(), PlayerListener {
 
     override fun onPause() {
         super.onPause()
-        getSharedPreferences("settings", MODE_PRIVATE).edit()
-            .putString("endpoint", editEndpoint.text.toString())
-            .putString("model", editModel.text.toString())
-            .putString("apikey", editApiKey.text.toString())
-            .apply()
+        val ed = getSharedPreferences("settings", MODE_PRIVATE).edit()
+        ed.putString("endpoint", editEndpoint.text.toString())
+        ed.putString("model", editModel.text.toString())
+        ed.putString("apikey", editApiKey.text.toString())
+        saveSettings(ed)
+        ed.apply()
     }
 
     override fun onDestroy() {
+        try { visualizer?.release() } catch (e: Exception) { }
+        visualizer = null
+        fadingEngine?.release()
         engine.release()
         super.onDestroy()
     }
@@ -235,8 +328,10 @@ class MainActivity : Activity(), PlayerListener {
             "互換 (48kHz固定)"
         )
         spinnerMode.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
+        spinnerMode.setSelection(idxMode)
         spinnerMode.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                idxMode = pos
                 engine.outputMode = when (pos) {
                     1 -> OutputMode.UPSAMPLE
                     2 -> OutputMode.COMPAT
@@ -248,16 +343,17 @@ class MainActivity : Activity(), PlayerListener {
     }
 
     private fun setupOutputControls() {
-        switchFloat.isChecked = true
+        switchFloat.isChecked = engine.floatOutput
         switchFloat.setOnCheckedChangeListener { _, checked -> engine.floatOutput = checked }
-        switchDither.isChecked = true
+        switchDither.isChecked = engine.ditherEnabled
         switchDither.setOnCheckedChangeListener { _, checked -> engine.ditherEnabled = checked }
 
         val bufferLabels = listOf("1x", "2x (標準)", "4x")
         spinnerBuffer.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, bufferLabels)
-        spinnerBuffer.setSelection(1)
+        spinnerBuffer.setSelection(idxBuffer)
         spinnerBuffer.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                idxBuffer = pos
                 engine.bufferMultiplier = when (pos) { 0 -> 1; 2 -> 4; else -> 2 }
             }
             override fun onNothingSelected(parent: AdapterView<*>?) { }
@@ -265,9 +361,10 @@ class MainActivity : Activity(), PlayerListener {
 
         val cutoffLabels = listOf("90%", "95%", "97% (標準)", "99%")
         spinnerCutoff.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, cutoffLabels)
-        spinnerCutoff.setSelection(2)
+        spinnerCutoff.setSelection(idxCutoff)
         spinnerCutoff.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                idxCutoff = pos
                 engine.resamplerCutoff = when (pos) { 0 -> 0.90; 1 -> 0.95; 3 -> 0.99; else -> 0.97 }
             }
             override fun onNothingSelected(parent: AdapterView<*>?) { }
@@ -275,8 +372,10 @@ class MainActivity : Activity(), PlayerListener {
 
         val fadeLabels = listOf("フェードしない", "短いフェード (250ms)", "フェード (1秒)")
         spinnerFade.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, fadeLabels)
+        spinnerFade.setSelection(idxFade)
         spinnerFade.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                idxFade = pos
                 engine.fadeMs = when (pos) { 1 -> 250; 2 -> 1000; else -> 0 }
             }
             override fun onNothingSelected(parent: AdapterView<*>?) { }
@@ -284,7 +383,8 @@ class MainActivity : Activity(), PlayerListener {
     }
 
     private fun setupToneControls() {
-        balanceBar.progress = 100 // centre
+        balanceBar.progress = engine.dsp.balancePercent + 100
+        balanceLabel.text = "バランス: ${engine.dsp.balancePercent}%"
         balanceBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                 val pct = progress - 100
@@ -294,7 +394,8 @@ class MainActivity : Activity(), PlayerListener {
             override fun onStartTrackingTouch(sb: SeekBar?) { }
             override fun onStopTrackingTouch(sb: SeekBar?) { }
         })
-        bassBar.progress = 120
+        bassBar.progress = (engine.dsp.bassDb * 10 + 120).toInt()
+        bassLabel.text = "低音 90Hz, Q: 0.80 — ${engine.dsp.bassDb} dB"
         bassBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                 val db = (progress - 120) / 10.0
@@ -304,7 +405,8 @@ class MainActivity : Activity(), PlayerListener {
             override fun onStartTrackingTouch(sb: SeekBar?) { }
             override fun onStopTrackingTouch(sb: SeekBar?) { }
         })
-        trebleBar.progress = 120
+        trebleBar.progress = (engine.dsp.trebleDb * 10 + 120).toInt()
+        trebleLabel.text = "高音 10.0K, Q: 0.60 — ${engine.dsp.trebleDb} dB"
         trebleBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                 val db = (progress - 120) / 10.0
@@ -317,15 +419,18 @@ class MainActivity : Activity(), PlayerListener {
     }
 
     private fun setupDspControls() {
+        switchBypass.isChecked = engine.dsp.bypass
         switchBypass.setOnCheckedChangeListener { _, checked -> engine.dsp.bypass = checked }
+        switchCrossfeed.isChecked = engine.dsp.crossfeed
         switchCrossfeed.setOnCheckedChangeListener { _, checked -> engine.dsp.crossfeed = checked }
-        switchLimiter.isChecked = true
+        switchLimiter.isChecked = engine.dsp.limiter
         switchLimiter.setOnCheckedChangeListener { _, checked -> engine.dsp.limiter = checked }
         switchTap.setOnCheckedChangeListener { _, checked ->
             engine.tapEnabled = checked
             tapInfo.text = if (checked) "次の再生から分岐録音します" else ""
         }
-        preampBar.progress = 120 // 0 dB
+        preampBar.progress = (engine.dsp.preampDb * 10 + 120).toInt()
+        preampLabel.text = "プリアンプ: ${engine.dsp.preampDb} dB"
         preampBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
                 val db = (progress - 120) / 10.0
@@ -349,10 +454,10 @@ class MainActivity : Activity(), PlayerListener {
             label.setTextColor(Color.parseColor("#A7A7B3"))
             val bar = SeekBar(this)
             bar.max = 240
-            bar.progress = 120
+            bar.progress = (engine.dsp.getBandGain(band) * 10 + 120).toInt()
             bar.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             val value = TextView(this)
-            value.text = "0.0"
+            value.text = engine.dsp.getBandGain(band).toString()
             value.width = 90
             value.textSize = 11f
             value.setTextColor(Color.parseColor("#F2F2F5"))
@@ -378,6 +483,288 @@ class MainActivity : Activity(), PlayerListener {
     private fun formatFreq(hz: Double): String =
         if (hz >= 1000) "${(hz / 1000).toInt()}k" else hz.toInt().toString()
 
+
+    // ---------- Pages / navigation ----------
+
+    private fun setupNav() {
+        for ((i, b) in navButtons.withIndex()) {
+            val idx = i
+            b.setOnClickListener { showPage(idx) }
+        }
+        showPage(0)
+    }
+
+    private fun showPage(index: Int) {
+        for ((i, page) in pages.withIndex()) {
+            page.visibility = if (i == index) View.VISIBLE else View.GONE
+        }
+        for ((i, b) in navButtons.withIndex()) {
+            if (i == index) {
+                b.setBackgroundResource(R.drawable.btn_primary_bg)
+                b.setTextColor(Color.parseColor("#1A1208"))
+            } else {
+                b.setBackgroundResource(R.drawable.btn_ghost_bg)
+                b.setTextColor(Color.parseColor("#F2F2F5"))
+            }
+        }
+    }
+
+    // ---------- Settings persistence ----------
+
+    private fun loadSettings() {
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        try {
+            val eq = prefs.getString("eq", null)
+            if (eq != null) {
+                val parts = eq.split(",")
+                for (i in parts.indices) {
+                    if (i < DspChain.BAND_FREQS.size) engine.dsp.setBandGain(i, parts[i].toDoubleOrNull() ?: 0.0)
+                }
+            }
+            engine.dsp.preampDb = prefs.getFloat("preamp", 0f).toDouble()
+            engine.dsp.balancePercent = prefs.getInt("balance", 0)
+            engine.dsp.bassDb = prefs.getFloat("bass", 0f).toDouble()
+            engine.dsp.trebleDb = prefs.getFloat("treble", 0f).toDouble()
+            engine.dsp.bypass = prefs.getBoolean("bypass", false)
+            engine.dsp.crossfeed = prefs.getBoolean("crossfeed", false)
+            engine.dsp.limiter = prefs.getBoolean("limiter", true)
+            engine.dsp.volumeGain = prefs.getFloat("volume", 1f).toDouble()
+            engine.playbackSpeed = prefs.getFloat("speed", 1f)
+            engine.floatOutput = prefs.getBoolean("floatOut", true)
+            engine.ditherEnabled = prefs.getBoolean("dither", true)
+            idxBuffer = prefs.getInt("idxBuffer", 1)
+            idxCutoff = prefs.getInt("idxCutoff", 2)
+            idxFade = prefs.getInt("idxFade", 0)
+            idxCrossfade = prefs.getInt("idxCrossfade", 0)
+            idxMode = prefs.getInt("idxMode", 0)
+            engine.bufferMultiplier = when (idxBuffer) { 0 -> 1; 2 -> 4; else -> 2 }
+            engine.resamplerCutoff = when (idxCutoff) { 0 -> 0.90; 1 -> 0.95; 3 -> 0.99; else -> 0.97 }
+            engine.fadeMs = when (idxFade) { 1 -> 250; 2 -> 1000; else -> 0 }
+            crossfadeMs = when (idxCrossfade) { 1 -> 2000; 2 -> 5000; else -> 0 }
+        } catch (e: Exception) { }
+    }
+
+    private fun saveSettings(ed: android.content.SharedPreferences.Editor) {
+        val eq = (0 until DspChain.BAND_FREQS.size).joinToString(",") { engine.dsp.getBandGain(it).toString() }
+        ed.putString("eq", eq)
+        ed.putFloat("preamp", engine.dsp.preampDb.toFloat())
+        ed.putInt("balance", engine.dsp.balancePercent)
+        ed.putFloat("bass", engine.dsp.bassDb.toFloat())
+        ed.putFloat("treble", engine.dsp.trebleDb.toFloat())
+        ed.putBoolean("bypass", engine.dsp.bypass)
+        ed.putBoolean("crossfeed", engine.dsp.crossfeed)
+        ed.putBoolean("limiter", engine.dsp.limiter)
+        ed.putFloat("volume", engine.dsp.volumeGain.toFloat())
+        ed.putFloat("speed", engine.playbackSpeed)
+        ed.putBoolean("floatOut", engine.floatOutput)
+        ed.putBoolean("dither", engine.ditherEnabled)
+        ed.putInt("idxBuffer", idxBuffer)
+        ed.putInt("idxCutoff", idxCutoff)
+        ed.putInt("idxFade", idxFade)
+        ed.putInt("idxCrossfade", idxCrossfade)
+        ed.putInt("idxMode", idxMode)
+    }
+
+    // ---------- Playback extras: volume / tempo / sleep / crossfade ----------
+
+    private fun setupPlaybackExtras() {
+        volumeBar.progress = (engine.dsp.volumeGain * 100).toInt()
+        volumeLabel.text = "音量 (アプリ内 / DVC相当): ${(engine.dsp.volumeGain * 100).toInt()}%"
+        volumeBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                engine.dsp.volumeGain = progress / 100.0
+                volumeLabel.text = "音量 (アプリ内 / DVC相当): $progress%"
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) { }
+            override fun onStopTrackingTouch(sb: SeekBar?) { }
+        })
+        tempoBar.progress = ((engine.playbackSpeed - 0.5f) * 100).toInt()
+        tempoLabel.text = "テンポ: ${engine.playbackSpeed}x"
+        tempoBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                val speed = 0.5f + progress / 100f
+                engine.setSpeed(speed)
+                tempoLabel.text = "テンポ: ${String.format("%.2f", speed)}x"
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) { }
+            override fun onStopTrackingTouch(sb: SeekBar?) { }
+        })
+        val xfLabels = listOf("なし", "2秒", "5秒")
+        spinnerCrossfade.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, xfLabels)
+        spinnerCrossfade.setSelection(idxCrossfade)
+        spinnerCrossfade.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                idxCrossfade = pos
+                crossfadeMs = when (pos) { 1 -> 2000; 2 -> 5000; else -> 0 }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) { }
+        }
+        val sleepLabels = listOf("なし", "15分", "30分", "60分")
+        spinnerSleep.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, sleepLabels)
+        spinnerSleep.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                sleepRunnable?.let { uiHandler.removeCallbacks(it) }
+                sleepRunnable = null
+                if (pos > 0) {
+                    val minutes = when (pos) { 1 -> 15L; 2 -> 30L; else -> 60L }
+                    val r = Runnable {
+                        engine.pause()
+                        updatePlayButton()
+                        Toast.makeText(this@MainActivity, "スリープタイマーで一時停止しました", Toast.LENGTH_SHORT).show()
+                    }
+                    sleepRunnable = r
+                    uiHandler.postDelayed(r, minutes * 60_000L)
+                    Toast.makeText(this@MainActivity, "スリープタイマー: $minutes 分", Toast.LENGTH_SHORT).show()
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) { }
+        }
+    }
+
+    // ---------- Queue / next / prev / crossfade ----------
+
+    private fun peekNextIndex(auto: Boolean): Int {
+        if (queueUris.isEmpty() || queueIndex < 0) return -1
+        if (auto && repeatMode == 2) return queueIndex
+        if (shuffleOn && queueUris.size > 1) {
+            var n = queueIndex
+            val rnd = java.util.Random()
+            while (n == queueIndex) n = rnd.nextInt(queueUris.size)
+            return n
+        }
+        val n = queueIndex + 1
+        if (n < queueUris.size) return n
+        return if (repeatMode == 1 || !auto) 0 else -1
+    }
+
+    private fun playNext(manual: Boolean) {
+        val n = peekNextIndex(auto = !manual)
+        if (n in queueUris.indices) playUri(queueUris[n], null)
+    }
+
+    private fun playPrev() {
+        if (queueUris.isEmpty() || queueIndex < 0) return
+        // Within the first 3 seconds, prev means "previous track"; later it restarts.
+        if (engine.positionMs > 3000) {
+            engine.seekTo(0)
+            return
+        }
+        val n = if (queueIndex - 1 >= 0) queueIndex - 1 else queueUris.size - 1
+        playUri(queueUris[n], null)
+    }
+
+    private fun startCrossfade(nextUri: Uri, nextIndex: Int) {
+        crossfading = true
+        val old = engine
+        old.listener = null
+        old.manualFade = true
+        val neo = PlayerEngine(this)
+        neo.adoptSettingsFrom(old)
+        neo.manualFade = true
+        neo.dsp.fadeGain = 0.0
+        neo.listener = this
+        engine = neo
+        fadingEngine = old
+        queueIndex = nextIndex
+        setMetadata(nextUri, null)
+        neo.play(nextUri)
+        PlaybackService.start(this, currentTitle)
+        updatePlayButton()
+        val total = crossfadeMs.toLong()
+        var elapsed = 0L
+        val step = 100L
+        val r = object : Runnable {
+            override fun run() {
+                elapsed += step
+                val t = (elapsed.toDouble() / total).coerceIn(0.0, 1.0)
+                try { old.dsp.fadeGain = 1.0 - t } catch (e: Exception) { }
+                try { neo.dsp.fadeGain = t } catch (e: Exception) { }
+                if (elapsed < total) {
+                    uiHandler.postDelayed(this, step)
+                } else {
+                    try { old.stop(); old.release() } catch (e: Exception) { }
+                    if (fadingEngine === old) fadingEngine = null
+                    neo.manualFade = false
+                    crossfading = false
+                    crossfadeRunnable = null
+                }
+            }
+        }
+        crossfadeRunnable = r
+        uiHandler.postDelayed(r, step)
+    }
+
+    private fun cancelCrossfade() {
+        crossfadeRunnable?.let { uiHandler.removeCallbacks(it) }
+        crossfadeRunnable = null
+        val old = fadingEngine
+        fadingEngine = null
+        if (old != null) {
+            try { old.stop(); old.release() } catch (e: Exception) { }
+        }
+        if (crossfading) {
+            engine.manualFade = false
+            engine.dsp.fadeGain = 1.0
+            crossfading = false
+        }
+    }
+
+    // ---------- Metadata / art / search ----------
+
+    private fun setMetadata(uri: Uri, fallbackTitle: String?) {
+        var title: String? = null
+        var artistLine = ""
+        var art: android.graphics.Bitmap? = null
+        try {
+            val r = MediaMetadataRetriever()
+            r.setDataSource(this, uri)
+            title = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+            val artist = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST) ?: ""
+            val album = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM) ?: ""
+            artistLine = listOf(artist, album).filter { it.isNotBlank() }.joinToString(" — ")
+            val pic = r.embeddedPicture
+            if (pic != null) art = BitmapFactory.decodeByteArray(pic, 0, pic.size)
+            r.release()
+        } catch (e: Exception) { }
+        currentTitle = title?.takeIf { it.isNotBlank() } ?: fallbackTitle ?: currentTitle.ifBlank { "再生中" }
+        trackTitle.text = currentTitle
+        trackArtist.text = artistLine
+        if (art != null) artView.setImageBitmap(art) else artView.setImageDrawable(null)
+    }
+
+    private fun applySearch(q: String) {
+        if (q.isBlank()) {
+            displayUris = allUris
+            listTracks.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, allNames)
+            return
+        }
+        val idx = allNames.indices.filter { allNames[it].contains(q, ignoreCase = true) }
+        displayUris = idx.map { allUris[it] }
+        listTracks.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, idx.map { allNames[it] })
+    }
+
+    // ---------- Visualizer ----------
+
+    override fun onAudioSession(sessionId: Int) {
+        if (sessionId <= 0) return
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+        try {
+            visualizer?.release()
+            val v = Visualizer(sessionId)
+            v.captureSize = Visualizer.getCaptureSizeRange()[1]
+            v.setDataCaptureListener(object : Visualizer.OnDataCaptureListener {
+                override fun onWaveFormDataCapture(viz: Visualizer?, data: ByteArray?, rate: Int) { }
+                override fun onFftDataCapture(viz: Visualizer?, data: ByteArray?, rate: Int) {
+                    if (data != null) spectrumView.setFft(data)
+                }
+            }, Visualizer.MAX_CAPTURE_RATE / 2, false, true)
+            v.enabled = true
+            visualizer = v
+        } catch (e: Exception) {
+            visualizer = null
+        }
+    }
+
     // ---------- Library / picking ----------
 
     private fun requestAudioPermission() {
@@ -390,6 +777,9 @@ class MainActivity : Activity(), PlayerListener {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_PERM)
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_PERM)
         }
     }
 
@@ -425,6 +815,9 @@ class MainActivity : Activity(), PlayerListener {
             // Permission not granted yet; the picker still works.
         }
         libraryUris = uris
+        allUris = uris
+        allNames = names
+        displayUris = uris
         listTracks.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, names)
         libraryChainInfo.text = "ライブラリ\n全楽曲 - ${uris.size}"
     }
@@ -452,8 +845,14 @@ class MainActivity : Activity(), PlayerListener {
     }
 
     private fun playUri(uri: Uri, title: String?) {
-        currentTitle = title ?: "再生中"
-        trackTitle.text = currentTitle
+        cancelCrossfade()
+        val qi = queueUris.indexOf(uri)
+        if (qi >= 0) queueIndex = qi
+        else {
+            queueUris = listOf(uri)
+            queueIndex = 0
+        }
+        setMetadata(uri, title)
         engine.play(uri)
         PlaybackService.start(this, currentTitle)
         updatePlayButton()
@@ -540,6 +939,16 @@ class MainActivity : Activity(), PlayerListener {
     }
 
     override fun onProgress(positionMs: Long, durationMs: Long) {
+        if (crossfadeMs > 0 && !crossfading && durationMs > 0 && positionMs > 0 &&
+            durationMs - positionMs in 1..crossfadeMs.toLong()
+        ) {
+            val n = peekNextIndex(auto = true)
+            if (n in queueUris.indices && n != queueIndex) {
+                val nextUri = queueUris[n]
+                runOnUiThread { startCrossfade(nextUri, n) }
+                return
+            }
+        }
         runOnUiThread {
             if (!seeking && durationMs > 0) {
                 seekBar.progress = (positionMs * 1000 / durationMs).toInt().coerceIn(0, 1000)
@@ -551,6 +960,14 @@ class MainActivity : Activity(), PlayerListener {
 
     override fun onEnded() {
         runOnUiThread {
+            spectrumView.clearLevels()
+            if (!crossfading) {
+                val n = peekNextIndex(auto = true)
+                if (n in queueUris.indices) {
+                    playUri(queueUris[n], null)
+                    return@runOnUiThread
+                }
+            }
             updatePlayButton()
             driverStatus.text = "ステータス: 非アクティブ\nサンプリング周波数: -\nサンプルフォーマット: -\nサンプルレート/フォーマットは再生状態の時のみ検出されます"
             val tapFile = engine.lastTapFile
