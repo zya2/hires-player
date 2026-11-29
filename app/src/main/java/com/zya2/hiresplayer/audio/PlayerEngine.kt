@@ -71,6 +71,12 @@ class PlayerEngine(private val context: Context) {
     var ditherMode: Int = 1
     /** Forced output sample rate in Hz; 0 = automatic (mode/device logic). */
     var forcedRateHz: Int = 0
+    /**
+     * USB bit-perfect mode (Android 14+ AudioMixerAttributes): forces the
+     * AudioTrack driver, follow-track rate, PCM16 direct path and DSP
+     * bypass, targeting a USB DAC (selected device, else first USB sink).
+     */
+    var bitPerfect: Boolean = false
     /** Current track's tag info (ReplayGain / lyrics), set per track. */
     @Volatile var currentTag: TagInfo? = null
     /** AudioTrack buffer as a multiple of the platform minimum (1, 2 or 4). */
@@ -106,6 +112,7 @@ class PlayerEngine(private val context: Context) {
         floatOutput = o.floatOutput
         ditherMode = o.ditherMode
         forcedRateHz = o.forcedRateHz
+        bitPerfect = o.bitPerfect
         bufferMultiplier = o.bufferMultiplier
         resamplerCutoff = o.resamplerCutoff
         fadeMs = o.fadeMs
@@ -196,16 +203,20 @@ class PlayerEngine(private val context: Context) {
             var outRate = DeviceHelper.pickRate(outputMode, info.sampleRate, option)
             if (forcedRateHz > 0) outRate = forcedRateHz
             else if (forcedRateHz == -1) outRate = info.sampleRate // Follow Track
-            val device = option?.let { DeviceHelper.findDevice(context, it.id) }
+            if (bitPerfect) outRate = info.sampleRate
+            var device = option?.let { DeviceHelper.findDevice(context, it.id) }
+            if (bitPerfect && device == null) {
+                device = DeviceHelper.findUsbDevice(context)
+            }
             val needResample = outRate != info.sampleRate
-            val bypassDirect = dsp.bypass && !needResample
+            val bypassDirect = (dsp.bypass || bitPerfect) && !needResample
 
             // Driver selection: the native AAudio sink is used when the
             // driver setting allows it AND no explicit device was picked
             // (device routing stays an AudioTrack feature). Any native
             // failure falls back to AudioTrack for this track.
             var nativeSink: NativeSink? = null
-            if (outputDriver != OutputDriver.AUDIOTRACK && device == null && NativeSink.isAvailable()) {
+            if (!bitPerfect && outputDriver != OutputDriver.AUDIOTRACK && device == null && NativeSink.isAvailable()) {
                 nativeSink = try {
                     NativeSink(
                         sampleRate = outRate,
@@ -221,10 +232,12 @@ class PlayerEngine(private val context: Context) {
             val s: AudioSink = nativeSink ?: DirectSink(
                 sampleRate = outRate,
                 channels = 2,
-                floatMode = !bypassDirect && floatOutput,
+                floatMode = !bypassDirect && floatOutput && !bitPerfect,
                 preferredDevice = device,
                 bufferMultiplier = bufferMultiplier,
-                ditherMode = ditherMode
+                ditherMode = ditherMode,
+                context = context,
+                bitPerfect = bitPerfect && device != null && DeviceHelper.isUsb(device.type)
             )
             sink = s
             s.play()
@@ -392,8 +405,13 @@ class PlayerEngine(private val context: Context) {
                 "フラグ\nLOW_LATENCY" + (if (bypassDirect) ", DSP_BYPASS" else "") + "\n" +
                 "レイテンシ\n${if (latency >= 0) "${latency}ms" else "—"}"))
         val opt = outputOption
+        val bpNote = if (bitPerfect) {
+            val applied = (s as? DirectSink)?.bitPerfectApplied == true
+            if (applied) "\nビットパーフェクト: BIT_PERFECT適用 (ミキサー/音量/効果バイパス)"
+            else "\nビットパーフェクト: 要求したが非対応 (通常経路)"
+        } else ""
         nodes.add(ChainNode("出力デバイス",
-            "${opt?.name ?: "自動 (システム既定)"}\n${fmtRate(outRate)}\n${if (s.actualFloatMode) "Float32" else "16 bit"}"))
+            "${opt?.name ?: "自動 (システム既定)"}\n${fmtRate(outRate)}\n${if (s.actualFloatMode) "Float32" else "16 bit"}$bpNote"))
         // Fidelity (indicative): starts high, loses points for mixer-rate
         // conversion, non-float output without dither, and heavy DSP.
         var fidelity = 100
