@@ -235,9 +235,7 @@ Java_com_zya2_hiresplayer_audio_NativeSink_nativeXRunCount(
         JNIEnv * /*env*/, jobject /*thiz*/, jlong handle) {
     auto *e = reinterpret_cast<Engine *>(handle);
     if (e == nullptr || e->stream == nullptr) return -1;
-    int32_t count = -1;
-    AAudioStream_getXRunCount(e->stream, &count);
-    return count;
+    return AAudioStream_getXRunCount(e->stream);
 }
 
 JNIEXPORT jboolean JNICALL
