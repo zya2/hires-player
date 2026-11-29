@@ -1,4 +1,4 @@
-# HiRes Player — プロトタイプ仕様 (v0.6.0)
+# HiRes Player — プロトタイプ仕様 (v0.7.0)
 
 設計方針書「ANDROID AUDIO PLAYER ARCHITECTURE」に対する実装仕様。
 方針: **実装できるものは全部実装する。できないものは、できない理由と
@@ -59,6 +59,7 @@
 | ディザ選択 | なし / TPDF / ノイズシェーピング (1次誤差帰還) |
 | AAudio EXCLUSIVE再挑戦 | 実機でSHARED降格したため、デバイス実バースト (AudioManager PROPERTY_OUTPUT_FRAMES_PER_BUFFER) にコールバックサイズを合わせる試行をネイティブ側の試行順序に追加。取れるかは端末ポリシー依存 |
 | USBビットパーフェクト | Android 14+ の公式ロスレスUSB経路 (AudioMixerAttributes)。ONで AudioTrack 固定+DSPバイパス+ソースレート+PCM16 直接経路、USB DAC (選択デバイス、無ければ最初のUSBシンク) へ BIT_PERFECT ミキサー属性を設定し、情報ページに適用/非対応を表示。端末HAL側の対応が必須 (Pixel 8以降等) で、非対応端末では通常経路に降格 |
+| USB排他出力 (UAC2ドライバー) | decent-player の MIT ドライバ (decent-usb-audio-driver) を同梱。usbdevfs アイソクロナス転送で AudioFlinger/AudioTrack/AAudio/カーネル snd-usb-audio を全てバイパスし、DAC へ直接 PCM を送る (リサンプリング・ミキサー・システム音量なし)。ドライバー選択で「USB排他」を選ぶと USB 許可を求め、曲ごとに DAC クロックをソースレートへ SET_CUR。失敗時は通常経路へ自動降格。実証は開発元の対応機種のみで、Galaxy S25 + 安価ドングル DAC では未検証。クロスフェード併用時は2台目のエンジンがデバイスを掴めず通常経路になる。詳細は THIRD_PARTY_NOTICES.md |
 | バイパス | バイパス＋レート一致時はデコードPCM16を無加工で送る直接経路 |
 | ライブラリ | MediaStore一覧 + SAFファイルピッカー |
 | 再生 | 再生/一時停止/停止/シーク、フォアグラウンドサービス + 通知 |
@@ -77,7 +78,7 @@
 | Demucs音源分離 | 端末リアルタイムは非現実的。やるなら事前処理 or サーバー側 |
 | カスタムUSBドライバ | 上記方針により不採用。対応範囲が狭くなるため |
 | OpenSL ES 出力 | Androidで非推奨 (deprecated) の旧API。AAudioが上位互換のため実装しない |
-| USB排他 (Exclusive) 出力 | 未実装だが実装可能と判明 (2026-11-29 訂正)。Java API にアイソクロナス転送は無いが、USB デバイスの fd へネイティブから USBDEVFS ioctl を発行すれば転送でき、libusb + 自前 UAC1/UAC2 ドライバーで Poweramp/UAPP と同じ方式が取れる。大規模 (非同期フィードバック、クロック制御、相性対応) なため次期 Phase 候補 |
+| USB排他 (Exclusive) 出力 | v0.7.0 で decent-player の MIT ドライバを土台に実装 (上記)。UAC1 のみの DAC や DSD (DoP) は今後の課題 |
 | Samsung UHQA等のメーカー専用ハイレゾ経路 | メーカー独自仕様で公開されていないため再現不可。当アプリのAAudio EXCLUSIVE + Floatが公開API/NDKで可能な等価クラス |
 | ギャップレス (完全シームレス) | クロスフェードなし設定時はデコーダ再オープン分の隙間が残る |
 | パラメトリックEQ (帯域ごとのQ/フィルタ種変更) / AutoEQインポート | 次期候補。現行はグラフィック10バンド固定Q |
