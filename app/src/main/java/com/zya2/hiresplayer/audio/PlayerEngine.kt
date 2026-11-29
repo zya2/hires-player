@@ -204,6 +204,8 @@ class PlayerEngine(private val context: Context) {
             if (forcedRateHz > 0) outRate = forcedRateHz
             else if (forcedRateHz == -1) outRate = info.sampleRate // Follow Track
             if (bitPerfect) outRate = info.sampleRate
+            // USB exclusive always runs at the source rate (DAC clock follows).
+            if (outputDriver == OutputDriver.USB_EXCLUSIVE) outRate = info.sampleRate
             var device = option?.let { DeviceHelper.findDevice(context, it.id) }
             if (bitPerfect && device == null) {
                 device = DeviceHelper.findUsbDevice(context)
@@ -215,8 +217,19 @@ class PlayerEngine(private val context: Context) {
             // driver setting allows it AND no explicit device was picked
             // (device routing stays an AudioTrack feature). Any native
             // failure falls back to AudioTrack for this track.
+            // USB exclusive (decent UAC2 driver over usbdevfs) is tried
+            // first when selected; any failure falls through to the
+            // AAudio / AudioTrack selection below for this track.
+            var usbSink: UsbExclusiveSink? = null
+            if (outputDriver == OutputDriver.USB_EXCLUSIVE) {
+                usbSink = try {
+                    UsbExclusiveSink(context, outRate, 2)
+                } catch (e: Exception) {
+                    null
+                }
+            }
             var nativeSink: NativeSink? = null
-            if (!bitPerfect && outputDriver != OutputDriver.AUDIOTRACK && device == null && NativeSink.isAvailable()) {
+            if (usbSink == null && !bitPerfect && outputDriver != OutputDriver.AUDIOTRACK && outputDriver != OutputDriver.USB_EXCLUSIVE && device == null && NativeSink.isAvailable()) {
                 nativeSink = try {
                     NativeSink(
                         sampleRate = outRate,
@@ -229,7 +242,7 @@ class PlayerEngine(private val context: Context) {
                     null
                 }
             }
-            val s: AudioSink = nativeSink ?: DirectSink(
+            val s: AudioSink = usbSink ?: nativeSink ?: DirectSink(
                 sampleRate = outRate,
                 channels = 2,
                 floatMode = !bypassDirect && floatOutput && !bitPerfect,
