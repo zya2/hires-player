@@ -18,22 +18,26 @@ import android.os.Build
  * through the usual 48kHz mixer resample when the DAC supports 44.1kHz.
  */
 class DirectSink(
-    val sampleRate: Int,
-    val channels: Int,
+    override val sampleRate: Int,
+    override val channels: Int,
     val floatMode: Boolean,
     preferredDevice: AudioDeviceInfo?,
     /** Buffer size as a multiple of the platform minimum (Poweramp-style "2x"). */
     val bufferMultiplier: Int = 2,
     /** TPDF dithering when converting float -> PCM16 (disabled in Float32 mode). */
     val dither: Boolean = true
-) {
+) : AudioSink {
     private var track: AudioTrack? = null
-    var actualFloatMode: Boolean = floatMode
+    override var actualFloatMode: Boolean = floatMode
         private set
     var bufferSizeBytes: Int = 0
         private set
-    var bufferFrames: Int = 0
+    var bufferFrameCount: Int = 0
         private set
+
+    override val backendLabel: String = "AudioTrack"
+    override val detailLabel: String =
+        "AudioTrack / LOW_LATENCY / " + if (floatMode) "Float32" else "PCM16"
 
     /**
      * Output latency estimate in ms. AudioTrack's platform latency is not
@@ -41,8 +45,9 @@ class DirectSink(
      * known buffer size (frames / rate), which is the dominant term for a
      * MODE_STREAM track.
      */
-    fun latencyMs(): Int = bufferMs()
-    fun bufferMs(): Int = if (sampleRate > 0) bufferFrames * 1000 / sampleRate else 0
+    override fun latencyMs(): Int = bufferMs()
+    override fun bufferMs(): Int = if (sampleRate > 0) bufferFrameCount * 1000 / sampleRate else 0
+    override fun bufferFrames(): Int = bufferFrameCount
 
     private var ditherState = 0x12345678
     private fun tpdf(): Double {
@@ -79,7 +84,7 @@ class DirectSink(
         val bufSize = minBuf * bufferMultiplier.coerceIn(1, 8)
         bufferSizeBytes = bufSize
         val bytesPerFrame = channels * if (useFloat) 4 else 2
-        bufferFrames = if (bytesPerFrame > 0) bufSize / bytesPerFrame else 0
+        bufferFrameCount = if (bytesPerFrame > 0) bufSize / bytesPerFrame else 0
         return try {
             val builder = AudioTrack.Builder()
                 .setAudioAttributes(
@@ -111,10 +116,10 @@ class DirectSink(
     }
 
     /** Audio session id (for the Visualizer), -1 when unavailable. */
-    fun audioSessionId(): Int = try { track?.audioSessionId ?: -1 } catch (e: Exception) { -1 }
+    override fun audioSessionId(): Int = try { track?.audioSessionId ?: -1 } catch (e: Exception) { -1 }
 
     /** Playback tempo via AudioTrack PlaybackParams (1.0 = normal). */
-    fun setSpeed(speed: Float) {
+    override fun setSpeed(speed: Float) {
         try {
             val t = track ?: return
             if (Build.VERSION.SDK_INT >= 23) {
@@ -123,12 +128,12 @@ class DirectSink(
         } catch (e: Exception) { }
     }
 
-    fun play() { track?.play() }
-    fun pause() { try { track?.pause() } catch (e: Exception) { } }
+    override fun play() { track?.play() }
+    override fun pause() { try { track?.pause() } catch (e: Exception) { } }
     fun flush() { try { track?.flush() } catch (e: Exception) { } }
 
     /** Blocking write of interleaved float samples. Returns frames written. */
-    fun writeFloat(data: FloatArray, frames: Int): Int {
+    override fun writeFloat(data: FloatArray, frames: Int): Int {
         val t = track ?: return -1
         if (actualFloatMode) {
             val written = t.write(data, 0, frames * channels, AudioTrack.WRITE_BLOCKING)
@@ -146,12 +151,12 @@ class DirectSink(
     }
 
     /** Blocking write of raw PCM16 bytes (bit-perfect bypass path). */
-    fun writePcm16(data: ByteArray): Int {
+    override fun writePcm16(data: ByteArray): Int {
         val t = track ?: return -1
         return t.write(data, 0, data.size, AudioTrack.WRITE_BLOCKING)
     }
 
-    fun release() {
+    override fun release() {
         try { track?.stop() } catch (e: Exception) { }
         try { track?.release() } catch (e: Exception) { }
         track = null

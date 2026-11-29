@@ -46,7 +46,7 @@ class PlayerEngine(private val context: Context) {
     @Volatile private var running = false
     @Volatile private var paused = false
     private var thread: Thread? = null
-    private var sink: DirectSink? = null
+    private var sink: AudioSink? = null
     private var decoder: Decoder? = null
 
     var currentUri: Uri? = null
@@ -60,6 +60,8 @@ class PlayerEngine(private val context: Context) {
 
     var outputOption: OutputOption? = null
     var outputMode: OutputMode = OutputMode.DIRECT
+    /** Output driver: AUTO (AAudio native first), AAUDIO, or AUDIOTRACK. */
+    var outputDriver: OutputDriver = OutputDriver.AUTO
     /** Output sample format: true = Float32, false = PCM16 (+ optional dither). */
     var floatOutput: Boolean = true
     var ditherEnabled: Boolean = true
@@ -91,6 +93,7 @@ class PlayerEngine(private val context: Context) {
         bufferMultiplier = o.bufferMultiplier
         resamplerCutoff = o.resamplerCutoff
         fadeMs = o.fadeMs
+        outputDriver = o.outputDriver
         playbackSpeed = o.playbackSpeed
         tapEnabled = false // only one engine may tap at a time
         dsp.copySettingsFrom(o.dsp)
@@ -175,7 +178,24 @@ class PlayerEngine(private val context: Context) {
             val needResample = outRate != info.sampleRate
             val bypassDirect = dsp.bypass && !needResample
 
-            val s = DirectSink(
+            // Driver selection: the native AAudio sink is used when the
+            // driver setting allows it AND no explicit device was picked
+            // (device routing stays an AudioTrack feature). Any native
+            // failure falls back to AudioTrack for this track.
+            var nativeSink: NativeSink? = null
+            if (outputDriver != OutputDriver.AUDIOTRACK && device == null && NativeSink.isAvailable()) {
+                nativeSink = try {
+                    NativeSink(
+                        sampleRate = outRate,
+                        channels = 2,
+                        floatMode = !bypassDirect && floatOutput,
+                        exclusive = true
+                    )
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            val s: AudioSink = nativeSink ?: DirectSink(
                 sampleRate = outRate,
                 channels = 2,
                 floatMode = !bypassDirect && floatOutput,
@@ -300,7 +320,7 @@ class PlayerEngine(private val context: Context) {
 
     private fun buildChain(
         info: TrackInfo, outRate: Int, needResample: Boolean,
-        bypassDirect: Boolean, s: DirectSink
+        bypassDirect: Boolean, s: AudioSink
     ): ChainInfo {
         val nodes = ArrayList<ChainNode>()
         nodes.add(ChainNode("トラック",
@@ -327,14 +347,18 @@ class PlayerEngine(private val context: Context) {
             dspBody.append("トーン\n低音 90, Q: 0.80 (${dsp.bassDb} dB)\n高音 10.0K, Q: 0.60 (${dsp.trebleDb} dB)\n")
             dspBody.append("クロスフィード: ${if (dsp.crossfeed) "ON" else "OFF"}\n")
             dspBody.append("フェード: ${if (fadeMs > 0) "短いフェード (${fadeMs}ms)" else "フェードしない"}\n")
-            dspBody.append("バッファ\n${bufferMultiplier}x (${s.bufferMs()}ms, ${s.bufferFrames} オーディオフレーム)")
+            if (s is DirectSink) {
+                dspBody.append("バッファ\n${bufferMultiplier}x (${s.bufferMs()}ms, ${s.bufferFrames()} オーディオフレーム)")
+            } else {
+                dspBody.append("バッファ\n${s.bufferMs()}ms, ${s.bufferFrames()} オーディオフレーム")
+            }
         }
         nodes.add(ChainNode("DSP", dspBody.toString()))
         nodes.add(ChainNode("音量調節",
             "プリアンプ\n${dsp.preampDb} dB" + (if (dsp.bypass) "\n(DSPバイパス中)" else "")))
         val latency = s.latencyMs()
         nodes.add(ChainNode("出力",
-            "AudioTrack Output (LOW_LATENCY)\n${fmtRate(outRate)}\n" +
+            "${s.backendLabel} Output\n${s.detailLabel}\n${fmtRate(outRate)}\n" +
                 (if (s.actualFloatMode) "Float32 サンプルフォーマット" else ("PCM16" + (if (ditherEnabled) " (TPDFディザ ON)" else ""))) + "\n" +
                 "フラグ\nLOW_LATENCY" + (if (bypassDirect) ", DSP_BYPASS" else "") + "\n" +
                 "レイテンシ\n${if (latency >= 0) "${latency}ms" else "—"}"))
