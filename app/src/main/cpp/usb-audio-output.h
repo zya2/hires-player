@@ -123,6 +123,11 @@ struct UsbAudioContext {
     /** Feedback payload length observed at start (0 = none). */
     int feedbackLength;
 
+    /** Transfer counters for live diagnostics (local addition). */
+    int64_t completedUrbs;
+    int64_t submitErrors;
+    int64_t reapTimeouts;
+
     /**
      * Residual buffer for bytes that didn't align to a complete frame
      * at the end of a write() call. Prepended to the next call's data
