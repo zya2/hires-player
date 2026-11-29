@@ -77,6 +77,7 @@ class MainActivity : Activity(), PlayerListener {
     private lateinit var switchFloat: Switch
     private lateinit var spinnerDither: Spinner
     private lateinit var spinnerRate: Spinner
+    private lateinit var switchBitPerfect: Switch
     private lateinit var waveformView: WaveformView
     private lateinit var lyricsView: TextView
     private lateinit var spinnerEqPreset: Spinner
@@ -184,6 +185,7 @@ class MainActivity : Activity(), PlayerListener {
         switchFloat = findViewById(R.id.switchFloat)
         spinnerDither = findViewById(R.id.spinnerDither)
         spinnerRate = findViewById(R.id.spinnerRate)
+        switchBitPerfect = findViewById(R.id.switchBitPerfect)
         waveformView = findViewById(R.id.waveformView)
         lyricsView = findViewById(R.id.lyricsView)
         spinnerEqPreset = findViewById(R.id.spinnerEqPreset)
@@ -378,6 +380,8 @@ class MainActivity : Activity(), PlayerListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) { engine.ditherMode = pos }
             override fun onNothingSelected(parent: AdapterView<*>?) { }
         }
+        switchBitPerfect.isChecked = engine.bitPerfect
+        switchBitPerfect.setOnCheckedChangeListener { _, checked -> engine.bitPerfect = checked }
         val rateLabels = listOf("自動", "トラックと同一 (Follow Track)", "48 kHz", "96 kHz", "192 kHz")
         spinnerRate.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, rateLabels)
         spinnerRate.setSelection(idxRate)
@@ -582,6 +586,7 @@ class MainActivity : Activity(), PlayerListener {
             idxReverb = engine.dsp.reverbPreset
             engine.dsp.replayGainEnabled = prefs.getBoolean("rgEnabled", false)
             idxRate = prefs.getInt("idxRate", 0)
+            engine.bitPerfect = prefs.getBoolean("bitPerfect", false)
             engine.forcedRateHz = when (idxRate) { 1 -> -1; 2 -> 48000; 3 -> 96000; 4 -> 192000; else -> 0 }
             idxBuffer = prefs.getInt("idxBuffer", 1)
             idxCutoff = prefs.getInt("idxCutoff", 2)
@@ -615,6 +620,7 @@ class MainActivity : Activity(), PlayerListener {
         ed.putInt("reverb", engine.dsp.reverbPreset)
         ed.putBoolean("rgEnabled", engine.dsp.replayGainEnabled)
         ed.putInt("idxRate", idxRate)
+        ed.putBoolean("bitPerfect", engine.bitPerfect)
         ed.putInt("idxBuffer", idxBuffer)
         ed.putInt("idxCutoff", idxCutoff)
         ed.putInt("idxFade", idxFade)
