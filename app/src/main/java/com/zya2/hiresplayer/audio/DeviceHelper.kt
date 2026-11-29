@@ -63,6 +63,21 @@ object DeviceHelper {
         return result
     }
 
+    /** First connected USB audio sink, or null. Used by bit-perfect mode. */
+    fun findUsbDevice(context: Context): AudioDeviceInfo? {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        return am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull {
+            it.isSink && (it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                it.type == AudioDeviceInfo.TYPE_USB_ACCESSORY ||
+                it.type == AudioDeviceInfo.TYPE_USB_HEADSET)
+        }
+    }
+
+    fun isUsb(type: Int): Boolean =
+        type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+            type == AudioDeviceInfo.TYPE_USB_ACCESSORY ||
+            type == AudioDeviceInfo.TYPE_USB_HEADSET
+
     fun findDevice(context: Context, id: Int): AudioDeviceInfo? {
         if (id < 0) return null
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
