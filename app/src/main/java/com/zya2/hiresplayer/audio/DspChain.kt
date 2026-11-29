@@ -27,6 +27,15 @@ class DspChain(sampleRate: Int) {
 
     /** -100 (full left) .. 0 (centre) .. +100 (full right), in percent. */
     var balancePercent: Int = 0
+
+    // Filters/shelves are declared before bassDb/trebleDb on purpose: the
+    // tone setters below touch them, so they must exist first.
+    private var rate: Int = sampleRate
+    private val gainsDb = DoubleArray(BAND_FREQS.size)
+    private var filters: Array<PeakingBiquad> = makeFilters(sampleRate)
+    private var bassShelf = ShelfBiquad(sampleRate, BASS_FREQ, BASS_Q, 0.0, true)
+    private var trebleShelf = ShelfBiquad(sampleRate, TREBLE_FREQ, TREBLE_Q, 0.0, false)
+
     var bassDb: Double = 0.0
         set(value) { field = value; bassShelf.set(rate, BASS_FREQ, BASS_Q, value) }
     var trebleDb: Double = 0.0
@@ -34,12 +43,6 @@ class DspChain(sampleRate: Int) {
 
     /** Track fade envelope gain 0..1, driven by PlayerEngine (fade in/out). */
     @Volatile var fadeGain: Double = 1.0
-
-    private var rate: Int = sampleRate
-    private val gainsDb = DoubleArray(BAND_FREQS.size)
-    private var filters: Array<PeakingBiquad> = makeFilters(sampleRate)
-    private var bassShelf = ShelfBiquad(sampleRate, BASS_FREQ, BASS_Q, 0.0, true)
-    private var trebleShelf = ShelfBiquad(sampleRate, TREBLE_FREQ, TREBLE_Q, 0.0, false)
 
     private fun makeFilters(sr: Int): Array<PeakingBiquad> =
         Array(BAND_FREQS.size) { i -> PeakingBiquad(sr, BAND_FREQS[i], BAND_Q, gainsDb[i]) }

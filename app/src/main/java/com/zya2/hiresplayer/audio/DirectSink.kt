@@ -35,8 +35,13 @@ class DirectSink(
     var bufferFrames: Int = 0
         private set
 
-    /** Platform-reported output latency in ms, or -1 when unavailable. */
-    fun latencyMs(): Int = try { track?.latency ?: -1 } catch (e: Exception) { -1 }
+    /**
+     * Output latency estimate in ms. AudioTrack's platform latency is not
+     * exposed as a Kotlin property on all API levels, so this uses the
+     * known buffer size (frames / rate), which is the dominant term for a
+     * MODE_STREAM track.
+     */
+    fun latencyMs(): Int = bufferMs()
     fun bufferMs(): Int = if (sampleRate > 0) bufferFrames * 1000 / sampleRate else 0
 
     private var ditherState = 0x12345678
