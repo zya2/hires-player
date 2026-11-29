@@ -1,0 +1,239 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <TextView
+            android:id="@+id/trackTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="ファイルを選んでください"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/trackMeta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="—"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/outputInfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="出力: —"
+            android:textSize="12sp" />
+
+        <SeekBar
+            android:id="@+id/seekBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:max="1000" />
+
+        <TextView
+            android:id="@+id/timeLabel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="0:00 / 0:00"
+            android:textSize="12sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnPick"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="ファイルを開く" />
+
+            <Button
+                android:id="@+id/btnPlayPause"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="再生" />
+
+            <Button
+                android:id="@+id/btnStop"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="停止" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="出力デバイス (DAC)"
+            android:textStyle="bold" />
+
+        <Spinner
+            android:id="@+id/spinnerDevice"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="出力モード"
+            android:textStyle="bold" />
+
+        <Spinner
+            android:id="@+id/spinnerMode"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <TextView
+            android:id="@+id/deviceInfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text=""
+            android:textSize="12sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="DSP"
+            android:textStyle="bold" />
+
+        <Switch
+            android:id="@+id/switchBypass"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="DSPバイパス (ビットパーフェクト優先)" />
+
+        <Switch
+            android:id="@+id/switchCrossfeed"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="クロスフィード (イヤホン向け)" />
+
+        <Switch
+            android:id="@+id/switchLimiter"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="リミッター (クリップ防止)" />
+
+        <TextView
+            android:id="@+id/preampLabel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="プリアンプ: 0.0 dB"
+            android:textSize="12sp" />
+
+        <SeekBar
+            android:id="@+id/preampBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="240" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="10バンドEQ (dB)"
+            android:textSize="12sp" />
+
+        <LinearLayout
+            android:id="@+id/eqContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+
+        <Button
+            android:id="@+id/btnEqReset"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="EQリセット" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="文字起こし"
+            android:textStyle="bold" />
+
+        <Switch
+            android:id="@+id/switchTap"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="再生音を16kHzモノラルで分岐録音する" />
+
+        <TextView
+            android:id="@+id/tapInfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text=""
+            android:textSize="12sp" />
+
+        <EditText
+            android:id="@+id/editEndpoint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="文字起こしAPIエンドポイント"
+            android:inputType="textUri"
+            android:textSize="12sp" />
+
+        <EditText
+            android:id="@+id/editModel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="モデル名 (例: whisper-1)"
+            android:inputType="text"
+            android:textSize="12sp" />
+
+        <EditText
+            android:id="@+id/editApiKey"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="APIキー (端末内にのみ保存)"
+            android:inputType="textPassword"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnTranscribe"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="分岐録音を文字起こし (外部API)" />
+
+        <TextView
+            android:id="@+id/transcriptText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text=""
+            android:textSize="13sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="ライブラリ"
+            android:textStyle="bold" />
+
+        <ListView
+            android:id="@+id/listTracks"
+            android:layout_width="match_parent"
+            android:layout_height="480dp" />
+
+    </LinearLayout>
+</ScrollView>
