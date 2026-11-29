@@ -21,11 +21,37 @@ class DirectSink(
     val sampleRate: Int,
     val channels: Int,
     val floatMode: Boolean,
-    preferredDevice: AudioDeviceInfo?
+    preferredDevice: AudioDeviceInfo?,
+    /** Buffer size as a multiple of the platform minimum (Poweramp-style "2x"). */
+    val bufferMultiplier: Int = 2,
+    /** TPDF dithering when converting float -> PCM16 (disabled in Float32 mode). */
+    val dither: Boolean = true
 ) {
     private var track: AudioTrack? = null
     var actualFloatMode: Boolean = floatMode
         private set
+    var bufferSizeBytes: Int = 0
+        private set
+    var bufferFrames: Int = 0
+        private set
+
+    /** Platform-reported output latency in ms, or -1 when unavailable. */
+    fun latencyMs(): Int = try { track?.latency ?: -1 } catch (e: Exception) { -1 }
+    fun bufferMs(): Int = if (sampleRate > 0) bufferFrames * 1000 / sampleRate else 0
+
+    private var ditherState = 0x12345678
+    private fun tpdf(): Double {
+        // Cheap xorshift noise, two uniforms differenced = triangular PDF.
+        ditherState = ditherState xor (ditherState shl 13)
+        ditherState = ditherState xor (ditherState ushr 17)
+        ditherState = ditherState xor (ditherState shl 5)
+        val a = (ditherState and 0xFFFF) / 65535.0
+        ditherState = ditherState xor (ditherState shl 13)
+        ditherState = ditherState xor (ditherState ushr 17)
+        ditherState = ditherState xor (ditherState shl 5)
+        val b = (ditherState and 0xFFFF) / 65535.0
+        return a - b // -1..1, one LSB scale applied by caller
+    }
 
     init {
         track = build(floatMode, preferredDevice)
@@ -45,7 +71,10 @@ class DirectSink(
         val encoding = if (useFloat) AudioFormat.ENCODING_PCM_FLOAT else AudioFormat.ENCODING_PCM_16BIT
         val minBuf = AudioTrack.getMinBufferSize(sampleRate, channelMask, encoding)
         if (minBuf <= 0) return null
-        val bufSize = minBuf * 4
+        val bufSize = minBuf * bufferMultiplier.coerceIn(1, 8)
+        bufferSizeBytes = bufSize
+        val bytesPerFrame = channels * if (useFloat) 4 else 2
+        bufferFrames = if (bytesPerFrame > 0) bufSize / bytesPerFrame else 0
         return try {
             val builder = AudioTrack.Builder()
                 .setAudioAttributes(
@@ -87,11 +116,12 @@ class DirectSink(
             val written = t.write(data, 0, frames * channels, AudioTrack.WRITE_BLOCKING)
             return if (written > 0) written / channels else written
         }
-        // float -> PCM16 conversion path
+        // float -> PCM16 conversion path (with TPDF dither when enabled)
         val shorts = ShortArray(frames * channels)
         for (i in 0 until frames * channels) {
-            val v = DspMath.clamp(data[i].toDouble(), -1.0, 1.0)
-            shorts[i] = (v * 32767.0).toInt().toShort()
+            var v = DspMath.clamp(data[i].toDouble(), -1.0, 1.0)
+            if (dither) v += tpdf() / 32768.0
+            shorts[i] = (DspMath.clamp(v, -1.0, 1.0) * 32767.0).toInt().toShort()
         }
         val written = t.write(shorts, 0, shorts.size, AudioTrack.WRITE_BLOCKING)
         return if (written > 0) written / channels else written

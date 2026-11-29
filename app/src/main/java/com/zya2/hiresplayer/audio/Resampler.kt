@@ -22,10 +22,13 @@ class SincResampler(
     val inRate: Int,
     val outRate: Int,
     private val channels: Int = 2,
-    private val halfTaps: Int = 16
+    private val halfTaps: Int = 16,
+    /** Transition cutoff as a fraction of Nyquist, 0.90..0.99 (Poweramp default 97%). */
+    val cutoffPercent: Double = 0.97
 ) {
     private val ratio = outRate.toDouble() / inRate.toDouble()
-    private val cutoff = if (ratio >= 1.0) 0.5 else 0.5 * ratio // in cycles / in-sample
+    private val baseCutoff = if (ratio >= 1.0) 0.5 else 0.5 * ratio // in cycles / in-sample
+    private val cutoff = baseCutoff * cutoffPercent.coerceIn(0.80, 0.99)
     // Ring history of input frames, enough for 2*halfTaps taps.
     private val histFrames = halfTaps * 2 + 2
     private val hist = FloatArray(histFrames * channels)

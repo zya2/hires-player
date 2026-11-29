@@ -13,7 +13,21 @@ interface PlayerListener {
     fun onProgress(positionMs: Long, durationMs: Long)
     fun onEnded()
     fun onError(message: String)
+    fun onChainInfo(chain: ChainInfo) { }
 }
+
+/** One node of the Poweramp-style audio chain display. */
+data class ChainNode(val title: String, val body: String)
+
+/** Everything the audio-info screen shows, in playback order. */
+data class ChainInfo(
+    val nodes: List<ChainNode>,
+    val fidelityScore: Int,
+    val dspScore: Int,
+    val latencyMs: Int,
+    val outputRate: Int,
+    val outputFloat: Boolean
+)
 
 /**
  * Playback engine: Decoder (PCM16) -> [tap: 16kHz mono branch]
@@ -45,6 +59,15 @@ class PlayerEngine(private val context: Context) {
 
     var outputOption: OutputOption? = null
     var outputMode: OutputMode = OutputMode.DIRECT
+    /** Output sample format: true = Float32, false = PCM16 (+ optional dither). */
+    var floatOutput: Boolean = true
+    var ditherEnabled: Boolean = true
+    /** AudioTrack buffer as a multiple of the platform minimum (1, 2 or 4). */
+    var bufferMultiplier: Int = 2
+    /** Sinc resampler cutoff, 0.90 / 0.95 / 0.97 / 0.99. */
+    var resamplerCutoff: Double = 0.97
+    /** Short fade in/out at track start/end, in ms (0 = off). */
+    var fadeMs: Int = 0
     var tapEnabled: Boolean = false
     var lastTapFile: File? = null
         private set
@@ -129,15 +152,18 @@ class PlayerEngine(private val context: Context) {
             val s = DirectSink(
                 sampleRate = outRate,
                 channels = 2,
-                floatMode = !bypassDirect,
-                preferredDevice = device
+                floatMode = !bypassDirect && floatOutput,
+                preferredDevice = device,
+                bufferMultiplier = bufferMultiplier,
+                dither = ditherEnabled
             )
             sink = s
             s.play()
 
             dsp.setSampleRate(outRate)
+            dsp.fadeGain = if (fadeMs > 0) 0.0 else 1.0
             dsp.reset()
-            val resampler = if (needResample) SincResampler(info.sampleRate, outRate, 2) else null
+            val resampler = if (needResample) SincResampler(info.sampleRate, outRate, 2, cutoffPercent = resamplerCutoff) else null
 
             if (tapEnabled) {
                 val f = File(context.cacheDir, "tap_${System.currentTimeMillis()}.wav")
@@ -154,6 +180,8 @@ class PlayerEngine(private val context: Context) {
                     (if (bypassDirect) " / DSPバイパス直接出力" else "") +
                     " / デバイス=${option?.name ?: "自動"}"
             )
+
+            listener?.onChainInfo(buildChain(info, outRate, needResample, bypassDirect, s))
 
             var decodedFrames = 0L
 
@@ -209,6 +237,13 @@ class PlayerEngine(private val context: Context) {
                             outFrames = frames
                         }
                         if (outFrames > 0) {
+                            if (fadeMs > 0) {
+                                val pos = positionMs
+                                val inGain = (pos.toDouble() / fadeMs).coerceIn(0.0, 1.0)
+                                val outGain = if (durationMs > 0)
+                                    ((durationMs - pos).toDouble() / fadeMs).coerceIn(0.0, 1.0) else 1.0
+                                dsp.fadeGain = kotlin.math.min(inGain, outGain)
+                            }
                             dsp.process(outFloats, outFrames)
                             s.writeFloat(outFloats, outFrames)
                         }
@@ -230,6 +265,64 @@ class PlayerEngine(private val context: Context) {
             try { dec.release() } catch (e: Exception) { }
             if (decoder === dec) decoder = null
         }
+    }
+
+    private fun fmtRate(hz: Int): String =
+        if (hz % 1000 == 0) "${hz / 1000} khz" else "${hz / 1000.0} khz"
+
+    private fun buildChain(
+        info: TrackInfo, outRate: Int, needResample: Boolean,
+        bypassDirect: Boolean, s: DirectSink
+    ): ChainInfo {
+        val nodes = ArrayList<ChainNode>()
+        nodes.add(ChainNode("トラック",
+            "${info.codecLabel()} ${info.channels} チャンネル ${if (info.bitrate > 0) "${info.bitrate / 1000} kbps" else ""}\n" +
+                "${fmtRate(info.sampleRate)}\n16 bit (プラットフォームデコード)"))
+        nodes.add(ChainNode("デコーダー",
+            "Platform MediaCodec Decoder" + (if (info.codecName.isNotBlank()) "\n${info.codecName}" else "")))
+        if (needResample) {
+            nodes.add(ChainNode("アップサンプリング / リサンプリング",
+                "ソフトウェアリサンプラー (Blackman窓 sinc)\n" +
+                    "カットオフ周波数: ${(resamplerCutoff * 100).toInt()}%\n" +
+                    "${fmtRate(info.sampleRate)} → ${fmtRate(outRate)}\n16 bit → Float32"))
+        } else {
+            nodes.add(ChainNode("リサンプリング",
+                "なし (レート一致 — ミキサーSRC回避)\n${fmtRate(info.sampleRate)}"))
+        }
+        val dspBody = StringBuilder()
+        dspBody.append("${fmtRate(outRate)}\nFloat64/Float32\n")
+        if (dsp.bypass) {
+            dspBody.append("DSPバイパス")
+        } else {
+            dspBody.append("イコライザー\nイコライザーモード: グラフィック 10 (31 - 16K, Q: 1.50)\n")
+            dspBody.append("リミッター: ${if (dsp.limiter) "ON" else "OFF"}, バランス (${dsp.balancePercent}%)\n")
+            dspBody.append("トーン\n低音 90, Q: 0.80 (${dsp.bassDb} dB)\n高音 10.0K, Q: 0.60 (${dsp.trebleDb} dB)\n")
+            dspBody.append("クロスフィード: ${if (dsp.crossfeed) "ON" else "OFF"}\n")
+            dspBody.append("フェード: ${if (fadeMs > 0) "短いフェード (${fadeMs}ms)" else "フェードしない"}\n")
+            dspBody.append("バッファ\n${bufferMultiplier}x (${s.bufferMs()}ms, ${s.bufferFrames} オーディオフレーム)")
+        }
+        nodes.add(ChainNode("DSP", dspBody.toString()))
+        nodes.add(ChainNode("音量調節",
+            "プリアンプ\n${dsp.preampDb} dB" + (if (dsp.bypass) "\n(DSPバイパス中)" else "")))
+        val latency = s.latencyMs()
+        nodes.add(ChainNode("出力",
+            "AudioTrack Output (LOW_LATENCY)\n${fmtRate(outRate)}\n" +
+                (if (s.actualFloatMode) "Float32 サンプルフォーマット" else ("PCM16" + (if (ditherEnabled) " (TPDFディザ ON)" else ""))) + "\n" +
+                "フラグ\nLOW_LATENCY" + (if (bypassDirect) ", DSP_BYPASS" else "") + "\n" +
+                "レイテンシ\n${if (latency >= 0) "${latency}ms" else "—"}"))
+        val opt = outputOption
+        nodes.add(ChainNode("出力デバイス",
+            "${opt?.name ?: "自動 (システム既定)"}\n${fmtRate(outRate)}\n${if (s.actualFloatMode) "Float32" else "16 bit"}"))
+        // Fidelity (indicative): starts high, loses points for mixer-rate
+        // conversion, non-float output without dither, and heavy DSP.
+        var fidelity = 100
+        if (needResample && outputMode == OutputMode.COMPAT) fidelity -= 40
+        else if (needResample) fidelity -= 15
+        if (!s.actualFloatMode && !ditherEnabled) fidelity -= 10
+        if (!dsp.bypass && dsp.anyEqActive()) fidelity -= 10
+        if (info.bitrate in 1..160000) fidelity -= 20 // lossy source ceiling
+        fidelity = fidelity.coerceIn(0, 100)
+        return ChainInfo(nodes, fidelity, dsp.dspScore(), latency, outRate, s.actualFloatMode)
     }
 
     fun release() {

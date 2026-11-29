@@ -11,8 +11,21 @@ data class TrackInfo(
     val sampleRate: Int,
     val channels: Int,
     val durationUs: Long,
-    val bitrate: Int
+    val bitrate: Int,
+    val codecName: String = ""
 ) {
+    /** Short codec label like Mp3 / FLAC / AAC (Poweramp-style). */
+    fun codecLabel(): String = when {
+        mime.contains("mp3") || mime.contains("mpeg") -> "Mp3"
+        mime.contains("flac") -> "FLAC"
+        mime.contains("aac") || mime.contains("mp4") -> "AAC"
+        mime.contains("opus") -> "Opus"
+        mime.contains("vorbis") -> "Vorbis"
+        mime.contains("wav") || mime.contains("raw") -> "WAV/PCM"
+        mime.contains("alac") -> "ALAC"
+        else -> mime.substringAfterLast('/').uppercase()
+    }
+
     fun describe(): String {
         val durSec = if (durationUs > 0) durationUs / 1_000_000 else 0
         return "$mime / ${sampleRate}Hz / ${channels}ch / ${bitrate / 1000}kbps / ${durSec}s"
@@ -64,7 +77,7 @@ class Decoder(private val context: Context) {
         mc.start()
         extractor = ex
         codec = mc
-        val ti = TrackInfo(mime, sr, ch, dur, br)
+        val ti = TrackInfo(mime, sr, ch, dur, br, try { mc.name } catch (e: Exception) { "" })
         info = ti
         return ti
     }
