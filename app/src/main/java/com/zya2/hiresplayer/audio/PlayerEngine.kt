@@ -423,8 +423,12 @@ class PlayerEngine(private val context: Context) {
             if (applied) "\nビットパーフェクト: BIT_PERFECT適用 (ミキサー/音量/効果バイパス)"
             else "\nビットパーフェクト: 要求したが非対応 (通常経路)"
         } else ""
+        val usbNote = if (outputDriver == OutputDriver.USB_EXCLUSIVE) {
+            if (s is UsbExclusiveSink) "\nUSB排他: 接続中\n${UsbExclusiveSink.lastAttemptLog}"
+            else "\nUSB排他: 失敗のため通常経路で再生中\n${UsbExclusiveSink.lastAttemptLog}"
+        } else ""
         nodes.add(ChainNode("出力デバイス",
-            "${opt?.name ?: "自動 (システム既定)"}\n${fmtRate(outRate)}\n${if (s.actualFloatMode) "Float32" else "16 bit"}$bpNote"))
+            "${opt?.name ?: "自動 (システム既定)"}\n${fmtRate(outRate)}\n${if (s.actualFloatMode) "Float32" else "16 bit"}$bpNote$usbNote"))
         // Fidelity (indicative): starts high, loses points for mixer-rate
         // conversion, non-float output without dither, and heavy DSP.
         var fidelity = 100
