@@ -23,3 +23,8 @@ Local modifications to the vendored driver:
 - UsbAudioDevice: added setSampleRateUac1 / readSampleRateUac1
   (endpoint-addressed SET_CUR/GET_CUR sampling-frequency control) for
   UAC1 devices, which have no clock-source entity.
+- usb-audio-output.cpp/.h + UsbAudioStream: full-speed (UAC1) packet
+  sizing. Feedback payloads are parsed by length (3 bytes = Q10.14
+  frames per 1ms frame, 4 bytes = Q16.16 frames per microframe), a
+  full-speed hint can be set from Kotlin for UAC1 devices, and a
+  nativeGetDiag JNI reports the transfer state for diagnostics.
