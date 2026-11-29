@@ -26,4 +26,4 @@ interface AudioSink {
     fun audioSessionId(): Int
 }
 
-enum class OutputDriver { AUTO, AAUDIO, AUDIOTRACK }
+enum class OutputDriver { AUTO, AAUDIO, AUDIOTRACK, USB_EXCLUSIVE }
