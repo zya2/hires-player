@@ -1,7 +1,10 @@
 package com.zya2.hiresplayer.audio
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.media.AudioMixerAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Build
@@ -25,8 +28,14 @@ class DirectSink(
     /** Buffer size as a multiple of the platform minimum (Poweramp-style "2x"). */
     val bufferMultiplier: Int = 2,
     /** Dither when converting float -> PCM16: 0 = none, 1 = TPDF, 2 = noise shaping. */
-    val ditherMode: Int = 1
+    val ditherMode: Int = 1,
+    /** Android 14+ USB bit-perfect: set AudioMixerAttributes(BIT_PERFECT). */
+    val context: Context? = null,
+    val bitPerfect: Boolean = false
 ) : AudioSink {
+    /** True when BIT_PERFECT mixer attributes were actually set on the track. */
+    var bitPerfectApplied: Boolean = false
+        private set
     private var track: AudioTrack? = null
     override var actualFloatMode: Boolean = floatMode
         private set
@@ -36,8 +45,9 @@ class DirectSink(
         private set
 
     override val backendLabel: String = "AudioTrack"
-    override val detailLabel: String =
-        "AudioTrack / LOW_LATENCY / " + if (floatMode) "Float32" else "PCM16"
+    override val detailLabel: String
+        get() = "AudioTrack / LOW_LATENCY / " + (if (floatMode) "Float32" else "PCM16") +
+            if (bitPerfectApplied) " / BIT_PERFECT適用" else ""
 
     /**
      * Output latency estimate in ms. AudioTrack's platform latency is not
@@ -88,6 +98,19 @@ class DirectSink(
         bufferFrameCount = if (bytesPerFrame > 0) bufSize / bytesPerFrame else 0
         return try {
             val builder = AudioTrack.Builder()
+            if (bitPerfect && device != null && Build.VERSION.SDK_INT >= 34 && context != null) {
+                try {
+                    val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    val bp = am.getAudioMixerAttributes(device)
+                        ?.firstOrNull { it.mixerBehavior == AudioMixerAttributes.BIT_PERFECT }
+                    if (bp != null) {
+                        builder.setAudioMixerAttributes(bp)
+                        bitPerfectApplied = true
+                    }
+                    builder.setPreferredDevice(device)
+                } catch (e: Exception) { }
+            }
+            builder
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
