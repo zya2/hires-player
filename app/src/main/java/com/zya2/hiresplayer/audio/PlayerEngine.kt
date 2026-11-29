@@ -1,6 +1,7 @@
 package com.zya2.hiresplayer.audio
 
 import android.content.Context
+import android.media.AudioManager
 import android.net.Uri
 import com.zya2.hiresplayer.transcribe.TapRecorder
 import java.io.File
@@ -15,6 +16,8 @@ interface PlayerListener {
     fun onError(message: String)
     fun onChainInfo(chain: ChainInfo) { }
     fun onAudioSession(sessionId: Int) { }
+    /** ReplayGain / lyrics found in the file's tags (either may be null). */
+    fun onTagInfo(replayGainDb: Double?, lyrics: String?) { }
 }
 
 /** One node of the Poweramp-style audio chain display. */
@@ -64,7 +67,12 @@ class PlayerEngine(private val context: Context) {
     var outputDriver: OutputDriver = OutputDriver.AUTO
     /** Output sample format: true = Float32, false = PCM16 (+ optional dither). */
     var floatOutput: Boolean = true
-    var ditherEnabled: Boolean = true
+    /** Dither for float -> PCM16: 0 = none, 1 = TPDF, 2 = noise shaping. */
+    var ditherMode: Int = 1
+    /** Forced output sample rate in Hz; 0 = automatic (mode/device logic). */
+    var forcedRateHz: Int = 0
+    /** Current track's tag info (ReplayGain / lyrics), set per track. */
+    @Volatile var currentTag: TagInfo? = null
     /** AudioTrack buffer as a multiple of the platform minimum (1, 2 or 4). */
     var bufferMultiplier: Int = 2
     /** Sinc resampler cutoff, 0.90 / 0.95 / 0.97 / 0.99. */
@@ -82,6 +90,13 @@ class PlayerEngine(private val context: Context) {
         try { sink?.setSpeed(speed) } catch (e: Exception) { }
     }
 
+    private fun deviceFramesPerBuffer(): Int {
+        return try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            am.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)?.toIntOrNull() ?: 0
+        } catch (e: Exception) { 0 }
+    }
+
     fun audioSessionId(): Int = try { sink?.audioSessionId() ?: -1 } catch (e: Exception) { -1 }
 
     /** Copy output + DSP settings from another engine (crossfade hand-over). */
@@ -89,7 +104,8 @@ class PlayerEngine(private val context: Context) {
         outputOption = o.outputOption
         outputMode = o.outputMode
         floatOutput = o.floatOutput
-        ditherEnabled = o.ditherEnabled
+        ditherMode = o.ditherMode
+        forcedRateHz = o.forcedRateHz
         bufferMultiplier = o.bufferMultiplier
         resamplerCutoff = o.resamplerCutoff
         fadeMs = o.fadeMs
@@ -169,11 +185,17 @@ class PlayerEngine(private val context: Context) {
         try {
             val info = dec.open(uri, startMs * 1000)
             currentInfo = info
+            val tag = TagReader.read(context, uri)
+            currentTag = tag
+            dsp.replayGainDb = tag.replayGainDb ?: 0.0
+            listener?.onTagInfo(tag.replayGainDb, tag.lyrics)
             durationMs = if (info.durationUs > 0) info.durationUs / 1000 else 0
             listener?.onTrackInfo(info)
 
             val option = outputOption
-            val outRate = DeviceHelper.pickRate(outputMode, info.sampleRate, option)
+            var outRate = DeviceHelper.pickRate(outputMode, info.sampleRate, option)
+            if (forcedRateHz > 0) outRate = forcedRateHz
+            else if (forcedRateHz == -1) outRate = info.sampleRate // Follow Track
             val device = option?.let { DeviceHelper.findDevice(context, it.id) }
             val needResample = outRate != info.sampleRate
             val bypassDirect = dsp.bypass && !needResample
@@ -189,7 +211,8 @@ class PlayerEngine(private val context: Context) {
                         sampleRate = outRate,
                         channels = 2,
                         floatMode = !bypassDirect && floatOutput,
-                        exclusive = true
+                        exclusive = true,
+                        framesPerCallback = deviceFramesPerBuffer()
                     )
                 } catch (e: Exception) {
                     null
@@ -201,7 +224,7 @@ class PlayerEngine(private val context: Context) {
                 floatMode = !bypassDirect && floatOutput,
                 preferredDevice = device,
                 bufferMultiplier = bufferMultiplier,
-                dither = ditherEnabled
+                ditherMode = ditherMode
             )
             sink = s
             s.play()
@@ -346,6 +369,12 @@ class PlayerEngine(private val context: Context) {
             dspBody.append("リミッター: ${if (dsp.limiter) "ON" else "OFF"}, バランス (${dsp.balancePercent}%)\n")
             dspBody.append("トーン\n低音 90, Q: 0.80 (${dsp.bassDb} dB)\n高音 10.0K, Q: 0.60 (${dsp.trebleDb} dB)\n")
             dspBody.append("クロスフィード: ${if (dsp.crossfeed) "ON" else "OFF"}\n")
+            if (dsp.stereoExpand > 0.0) dspBody.append("ステレオ拡張: ${(dsp.stereoExpand * 100).toInt()}%\n")
+            if (dsp.reverbPreset > 0) dspBody.append("リバーブ: ${if (dsp.reverbPreset == 2) "ホール" else "ルーム"}\n")
+            val rgTag = currentTag?.replayGainDb
+            if (rgTag != null) {
+                dspBody.append("リプレイゲイン: ${rgTag} dB (タグ)${if (dsp.replayGainEnabled) "" else " — 適用OFF"}\n")
+            }
             dspBody.append("フェード: ${if (fadeMs > 0) "短いフェード (${fadeMs}ms)" else "フェードしない"}\n")
             if (s is DirectSink) {
                 dspBody.append("バッファ\n${bufferMultiplier}x (${s.bufferMs()}ms, ${s.bufferFrames()} オーディオフレーム)")
@@ -359,7 +388,7 @@ class PlayerEngine(private val context: Context) {
         val latency = s.latencyMs()
         nodes.add(ChainNode("出力",
             "${s.backendLabel} Output\n${s.detailLabel}\n${fmtRate(outRate)}\n" +
-                (if (s.actualFloatMode) "Float32 サンプルフォーマット" else ("PCM16" + (if (ditherEnabled) " (TPDFディザ ON)" else ""))) + "\n" +
+                (if (s.actualFloatMode) "Float32 サンプルフォーマット" else ("PCM16" + when (ditherMode) { 1 -> " (TPDFディザ)"; 2 -> " (ノイズシェーピング)"; else -> "" })) + "\n" +
                 "フラグ\nLOW_LATENCY" + (if (bypassDirect) ", DSP_BYPASS" else "") + "\n" +
                 "レイテンシ\n${if (latency >= 0) "${latency}ms" else "—"}"))
         val opt = outputOption
@@ -370,7 +399,7 @@ class PlayerEngine(private val context: Context) {
         var fidelity = 100
         if (needResample && outputMode == OutputMode.COMPAT) fidelity -= 40
         else if (needResample) fidelity -= 15
-        if (!s.actualFloatMode && !ditherEnabled) fidelity -= 10
+        if (!s.actualFloatMode && ditherMode == 0) fidelity -= 10
         if (!dsp.bypass && dsp.anyEqActive()) fidelity -= 10
         if (info.bitrate in 1..160000) fidelity -= 20 // lossy source ceiling
         fidelity = fidelity.coerceIn(0, 100)

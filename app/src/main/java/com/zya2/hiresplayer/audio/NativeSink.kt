@@ -14,7 +14,10 @@ class NativeSink(
     override val sampleRate: Int,
     override val channels: Int,
     floatMode: Boolean,
-    exclusive: Boolean = true
+    exclusive: Boolean = true,
+    /** Device frames-per-buffer (hardware burst); 0 = unknown. Used to
+     *  retry for an MMAP EXCLUSIVE path with a burst-matched callback. */
+    framesPerCallback: Int = 0
 ) : AudioSink {
 
     private var handle: Long = 0
@@ -35,7 +38,7 @@ class NativeSink(
 
     init {
         val capacityFrames = sampleRate * 2 // ~2 seconds of ring
-        handle = nativeCreate(sampleRate, channels, exclusive, capacityFrames, floatMode)
+        handle = nativeCreate(sampleRate, channels, exclusive, capacityFrames, floatMode, framesPerCallback)
         check(handle != 0L) { "AAudioストリームを開けませんでした (${sampleRate}Hz)" }
         actualFloatMode = try { nativeFormat(handle) == 1 } catch (e: Exception) { floatMode }
         actualRate = try { nativeActualRate(handle) } catch (e: Exception) { sampleRate }
@@ -102,7 +105,7 @@ class NativeSink(
         if (h != 0L) try { nativeDestroy(h) } catch (e: Exception) { }
     }
 
-    private external fun nativeCreate(sampleRate: Int, channels: Int, exclusive: Boolean, capacityFrames: Int, preferFloat: Boolean): Long
+    private external fun nativeCreate(sampleRate: Int, channels: Int, exclusive: Boolean, capacityFrames: Int, preferFloat: Boolean, framesPerCallback: Int): Long
     private external fun nativeWriteFloat(handle: Long, data: FloatArray, offset: Int, frames: Int): Int
     private external fun nativeStart(handle: Long)
     private external fun nativePause(handle: Long)

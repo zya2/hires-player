@@ -24,8 +24,8 @@ class DirectSink(
     preferredDevice: AudioDeviceInfo?,
     /** Buffer size as a multiple of the platform minimum (Poweramp-style "2x"). */
     val bufferMultiplier: Int = 2,
-    /** TPDF dithering when converting float -> PCM16 (disabled in Float32 mode). */
-    val dither: Boolean = true
+    /** Dither when converting float -> PCM16: 0 = none, 1 = TPDF, 2 = noise shaping. */
+    val ditherMode: Int = 1
 ) : AudioSink {
     private var track: AudioTrack? = null
     override var actualFloatMode: Boolean = floatMode
@@ -49,6 +49,7 @@ class DirectSink(
     override fun bufferMs(): Int = if (sampleRate > 0) bufferFrameCount * 1000 / sampleRate else 0
     override fun bufferFrames(): Int = bufferFrameCount
 
+    private val shapeErr = DoubleArray(2) // per-channel error-feedback state
     private var ditherState = 0x12345678
     private fun tpdf(): Double {
         // Cheap xorshift noise, two uniforms differenced = triangular PDF.
@@ -143,8 +144,14 @@ class DirectSink(
         val shorts = ShortArray(frames * channels)
         for (i in 0 until frames * channels) {
             var v = DspMath.clamp(data[i].toDouble(), -1.0, 1.0)
-            if (dither) v += tpdf() / 32768.0
-            shorts[i] = (DspMath.clamp(v, -1.0, 1.0) * 32767.0).toInt().toShort()
+            val ch = if (channels > 0) i % channels else 0
+            when (ditherMode) {
+                1 -> v += tpdf() / 32768.0
+                2 -> v += shapeErr[ch] * 0.65 // first-order error feedback (noise shaping)
+            }
+            val q = (DspMath.clamp(v, -1.0, 1.0) * 32767.0).toInt()
+            if (ditherMode == 2) shapeErr[ch] = v - q / 32767.0
+            shorts[i] = q.toShort()
         }
         val written = t.write(shorts, 0, shorts.size, AudioTrack.WRITE_BLOCKING)
         return if (written > 0) written / channels else written
