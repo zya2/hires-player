@@ -331,6 +331,29 @@ class MainActivity : Activity(), PlayerListener {
 
     // ---------- UI setup ----------
 
+    /** Ask for USB permission up front when the exclusive driver is picked. */
+    private fun requestUsbPermissionIfNeeded() {
+        try {
+            val mgr = com.decent.usbaudio.UsbAudioDevice.getInstance(this)
+            val dev = mgr.findUsbAudioDevice() ?: run {
+                Toast.makeText(this, "USBオーディオデバイスが接続されていません", Toast.LENGTH_SHORT).show()
+                return
+            }
+            if (!mgr.hasPermission(dev)) {
+                mgr.requestPermission(dev) { granted ->
+                    runOnUiThread {
+                        Toast.makeText(
+                            this,
+                            if (granted) "USB許可OK。次の再生から排他出力します"
+                            else "USB許可が得られませんでした",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
+        } catch (e: Exception) { }
+    }
+
     private fun setupDeviceSpinner() {
         val selectedId = engine.outputOption?.id ?: -1
         devices = DeviceHelper.listOutputs(this)
@@ -594,7 +617,7 @@ class MainActivity : Activity(), PlayerListener {
             idxCrossfade = prefs.getInt("idxCrossfade", 0)
             idxMode = prefs.getInt("idxMode", 0)
             idxDriver = prefs.getInt("idxDriver", 0)
-            engine.outputDriver = when (idxDriver) { 1 -> OutputDriver.AAUDIO; 2 -> OutputDriver.AUDIOTRACK; else -> OutputDriver.AUTO }
+            engine.outputDriver = when (idxDriver) { 1 -> OutputDriver.AAUDIO; 2 -> OutputDriver.AUDIOTRACK; 3 -> OutputDriver.USB_EXCLUSIVE; else -> OutputDriver.AUTO }
             engine.bufferMultiplier = when (idxBuffer) { 0 -> 1; 2 -> 4; else -> 2 }
             engine.resamplerCutoff = when (idxCutoff) { 0 -> 0.90; 1 -> 0.95; 3 -> 0.99; else -> 0.97 }
             engine.fadeMs = when (idxFade) { 1 -> 250; 2 -> 1000; else -> 0 }
@@ -676,13 +699,19 @@ class MainActivity : Activity(), PlayerListener {
             override fun onStartTrackingTouch(sb: SeekBar?) { }
             override fun onStopTrackingTouch(sb: SeekBar?) { }
         })
-        val drvLabels = listOf("自動 (AAudio優先)", "AAudio (ネイティブ)", "AudioTrack")
+        val drvLabels = listOf("自動 (AAudio優先)", "AAudio (ネイティブ)", "AudioTrack", "USB排他 (UAC2ドライバー)")
         spinnerDriver.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, drvLabels)
         spinnerDriver.setSelection(idxDriver)
         spinnerDriver.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
                 idxDriver = pos
-                engine.outputDriver = when (pos) { 1 -> OutputDriver.AAUDIO; 2 -> OutputDriver.AUDIOTRACK; else -> OutputDriver.AUTO }
+                engine.outputDriver = when (pos) {
+                    1 -> OutputDriver.AAUDIO
+                    2 -> OutputDriver.AUDIOTRACK
+                    3 -> OutputDriver.USB_EXCLUSIVE
+                    else -> OutputDriver.AUTO
+                }
+                if (pos == 3) requestUsbPermissionIfNeeded()
             }
             override fun onNothingSelected(parent: AdapterView<*>?) { }
         }
