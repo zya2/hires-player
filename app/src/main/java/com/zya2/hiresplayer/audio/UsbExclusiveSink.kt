@@ -50,12 +50,16 @@ class UsbExclusiveSink(
         get() = "usbdevfs直接転送 / $deviceName / ${bitDepth}bit / $vidPid"
 
     init {
+        val log = StringBuilder()
         var info: UsbAudioDeviceInfo? = null
         try {
             val device = manager.findUsbAudioDevice()
                 ?: throw IllegalStateException("USBオーディオデバイスが見つかりません")
             vidPid = "VID %04X / PID %04X".format(device.vendorId, device.productId)
-            check(manager.hasPermission(device)) { "USB許可がありません" }
+            log.append("${device.productName} ($vidPid)\n")
+            val perm = manager.hasPermission(device)
+            log.append("USB許可: ${if (perm) "あり" else "なし"}\n")
+            check(perm) { "USB許可がありません" }
             info = manager.openDevice(device)
                 ?: throw IllegalStateException("USBデバイスを開けませんでした")
 
@@ -72,6 +76,7 @@ class UsbExclusiveSink(
             val (alt, bits) = manager.findAltSettingForBitDepth(16)
             bitDepth = bits
             deviceName = info.deviceName
+            log.append("alt=${alt} (${bits}bit, DAC最良=${info.bestAltSetting}/${info.bestBitDepth}bit), clockSource=0x${info.clockSourceId.toString(16)}\n")
 
             var s = newStream(info, bits)
             if (!s.isReady) {
@@ -94,24 +99,30 @@ class UsbExclusiveSink(
                 }
                 manager.setAltSetting(0)
             }
-            manager.setSampleRate(sampleRate)
+            val setRateOk = manager.setSampleRate(sampleRate)
             // Verify the DAC actually accepted the rate; playing into a
             // mismatched clock is noise, so abort to the fallback instead.
             val actualRate = manager.readSampleRate()
+            log.append("SET_CUR ${sampleRate}Hz: ${if (setRateOk) "成功" else "失敗"}, GET_CUR: ${actualRate}Hz\n")
             if (actualRate > 0 && actualRate != sampleRate) {
                 s.release()
                 throw IllegalStateException("サンプレート不一致 (要求 $sampleRate / 実際 $actualRate)")
             }
-            manager.readClockValid()
+            val clockValid = manager.readClockValid()
             manager.setAltSetting(0)
-            manager.setAltSetting(alt)
+            val altOk = manager.setAltSetting(alt)
+            log.append("CLOCK_VALID: $clockValid, setAlt($alt): $altOk\n")
             Thread.sleep(100)
             if (!s.start()) {
                 s.release()
                 throw IllegalStateException("USBストリームを開始できませんでした")
             }
             stream = s
+            log.append("開始: 成功")
+            lastAttemptLog = log.toString()
         } catch (e: Exception) {
+            log.append("開始: 失敗 — ${e.message}")
+            lastAttemptLog = log.toString()
             // Always hand the device back to the OS on failure.
             try { manager.closeDevice() } catch (ignored: Exception) { }
             throw e
@@ -163,6 +174,10 @@ class UsbExclusiveSink(
     override fun audioSessionId(): Int = -1
 
     companion object {
+        /** Step-by-step log of the most recent open attempt, for the info page. */
+        @Volatile
+        var lastAttemptLog: String = ""
+
         /** True when a USB audio device is connected and permission is granted. */
         fun isReady(context: Context): Boolean {
             return try {
