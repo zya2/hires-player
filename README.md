@@ -31,7 +31,9 @@ Poweramp級の高音質再生と文字起こし分岐を統合する Android ア
   (Android 14+ AudioMixerAttributes、対応端末+USB DAC時)
 - **文字起こし分岐**: デコード直後の音を16kHzモノラルWAVに分岐録音し、
   OpenAI互換APIで文字起こし
-- 外部依存ライブラリなし (プラットフォームAPI + NDK/AAudio のみ)、Android 10+、arm64
+- USB排他出力: decent-player の MIT UAC2 ドライバ同梱 (usbdevfs 直接転送、
+  Android の音声スタックを全バイパス)。詳細は THIRD_PARTY_NOTICES.md
+- その他の外部依存ライブラリなし (プラットフォームAPI + NDK/AAudio)、Android 10+、arm64
 
 ## ビルド
 
